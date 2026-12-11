@@ -1,0 +1,37 @@
+{% load qa_extras %}
+<table>
+  <thead><tr>
+    <th class="l">Reference</th><th class="l">New</th><th class="l">Paired</th><th class="l">Status</th>
+    <th>Largest dose difference</th><th>Mean difference</th><th>Within tolerance</th><th>Points</th>
+    <th>MU change</th><th>Plan inputs that differ</th>{% if not printable %}<th class="l noprint"></th>{% endif %}
+  </tr></thead>
+  <tbody>
+  {% for group, pairs in groups.items %}
+    <tr class="grouprow"><td colspan="{% if printable %}10{% else %}11{% endif %}">{{ group }}</td></tr>
+    {% for p in pairs %}
+    {% with dr=p.dose_result %}
+    <tr class="{% if dose_only %}{% if p.dose_status_shown == 'fail' %}bad{% elif p.dose_status_shown == 'review' %}diff{% endif %}{% elif p.status == 'fail' %}bad{% elif p.status == 'review' %}diff{% endif %}">
+      <td class="l"><a href="{% url 'qa:pair' p.pk %}">{{ p.old.plan }}</a><br>
+        <span class="muted small">exported {{ p.old.exported|date:"Y-m-d H:i" }}{% if p.old.log_calculated %}; calc {{ p.old.log_calculated|date:"Y-m-d H:i" }}{% endif %}</span></td>
+      <td class="l">{{ p.new.plan }}<br>
+        <span class="muted small">exported {{ p.new.exported|date:"Y-m-d H:i" }}{% if p.new.log_calculated %}; calc {{ p.new.log_calculated|date:"Y-m-d H:i" }}{% endif %}</span></td>
+      <td class="l small">{{ p.get_how_paired_display }}</td>
+      <td class="l">{% if dose_only %}<span class="badge {{ p.dose_status_shown }}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</span>
+        {% with rs=p.dose_reasons_shown %}{% if rs %}<ul class="reasons small">{% for r in rs|slice:":3" %}<li>{{ r|refword }}</li>{% endfor %}{% if rs|length > 3 %}<li class="muted">and {{ rs|length|add:"-3" }} more</li>{% endif %}</ul>{% endif %}{% endwith %}
+        {% else %}<span class="badge {{ p.status }}">{{ p.get_status_display }}</span>
+        {% if p.status_reasons %}<ul class="reasons small">{% for r in p.status_reasons|slice:":3" %}<li>{{ r|refword }}</li>{% endfor %}{% if p.status_reasons|length > 3 %}<li class="muted">and {{ p.status_reasons|length|add:"-3" }} more</li>{% endif %}</ul>{% endif %}{% endif %}</td>
+      <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }}<br><span class="muted">{{ dr.max_signed_diff_cgy|cgy }}</span>{% else %}—{% endif %}</td>
+      <td class="nowrap">{% if dr.points %}{{ dr.mean_pct|pct:3 }}<br><span class="muted">{{ dr.mean_diff_cgy|cgy:3 }}</span>{% else %}—{% endif %}</td>
+      <td class="nowrap">{% if dr.points %}{{ dr.percent_within|apct }}{% if dr.points_outside %}<br><span class="muted">{{ dr.points_outside }} outside</span>{% endif %}{% else %}—{% endif %}</td>
+      <td>{{ dr.points|default:"—" }}</td>
+      <td class="nowrap">{% if p.mu_change is not None %}{{ p.mu_change|num:2 }}{% else %}—{% endif %}</td>
+      <td>{{ p.input_difference_count }}</td>
+      {% if not printable %}<td class="l noprint"><a href="{% url 'qa:pair' p.pk %}">details</a>{% if p.hidden %}<br><span class="muted">hidden</span>{% endif %}</td>{% endif %}
+    </tr>
+    {% endwith %}
+    {% endfor %}
+  {% empty %}
+    <tr><td class="l" colspan="11">No pairs yet. <a href="{% url 'qa:import' %}">Import an export folder</a>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>

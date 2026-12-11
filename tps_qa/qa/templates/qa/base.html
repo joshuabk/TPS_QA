@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}TPS QA{% endblock %}</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: #eef1f5; color: #1a2332; font-family: 'Segoe UI', Calibri, Arial, Helvetica, sans-serif;
+         font-size: 13px; line-height: 1.45; }
+  a { color: #1f5f99; }
+  .mono { font-family: Consolas, 'Lucida Console', 'Courier New', monospace; font-size: 0.95em; }
+  .muted { color: #7b8794; }
+  .small { font-size: 11.5px; }
+  .nowrap { white-space: nowrap; }
+  .toolbar { background: #16324f; color: #fff; padding: 8px 24px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  .toolbar .title { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; font-weight: 700; margin-right: 12px; }
+  .toolbar a { color: #fff; text-decoration: none; font-size: 13px; opacity: .9; }
+  .toolbar a:hover, .toolbar a.on { opacity: 1; text-decoration: underline; }
+  .page { max-width: 1240px; margin: 20px auto 48px; background: #fff; border: 1px solid #d9dee5; border-radius: 6px;
+          padding: 26px 34px 28px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  h2 { margin: 26px 0 10px; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #22507a;
+       padding-bottom: 6px; border-bottom: 1px solid #d9dee5; }
+  h2 .note { font-weight: 400; text-transform: none; letter-spacing: 0; color: #7b8794; margin-left: 8px; font-size: 12px; }
+  h3 { font-size: 13px; margin: 18px 0 6px; color: #22507a; }
+  table { width: 100%; border-collapse: collapse; }
+  thead th { background: #16324f; color: #fff; font-weight: 600; font-size: 11.5px; text-align: right; padding: 7px 9px;
+             vertical-align: bottom; line-height: 1.25; border-right: 1px solid #2e4a66; }
+  thead th:last-child { border-right: 0; }
+  th.l, td.l { text-align: left; }
+  tbody td { padding: 6px 9px; text-align: right; border-bottom: 1px solid #e9edf2; vertical-align: top; }
+  tbody tr.diff td { background: #fff6e0; }
+  tbody tr.bad td { background: #fdf3f3; }
+  tr.grouprow td { background: #f0f3f7; font-weight: 700; color: #16324f; text-align: left; }
+  .badge { display: inline-block; min-width: 92px; text-align: center; padding: 2px 8px; border-radius: 4px; font-size: 11.5px;
+           font-weight: 600; border: 1px solid; white-space: nowrap; }
+  .badge.pass { color: #1e7f4f; background: #e6f4ec; border-color: #b7dfc8; }
+  .badge.fail { color: #b4232c; background: #fdecec; border-color: #f1b8bc; }
+  .badge.review { color: #8a5a00; background: #fff4d6; border-color: #f0d68c; }
+  .badge.not_comparable, .badge.pending { color: #4a5568; background: #eef1f5; border-color: #cfd6de; }
+  .met { color: #1e7f4f; font-weight: 600; } .notmet { color: #b4232c; font-weight: 600; }
+  .cards { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+  .card { border: 1px solid #d9dee5; border-radius: 6px; padding: 10px 14px; min-width: 150px; flex: 1; }
+  .card .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: #7b8794; }
+  .card .v { font-size: 22px; font-weight: 700; line-height: 1.2; }
+  .card .s { font-size: 12px; color: #4a5568; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .msg { background: #eef4fb; border-left: 3px solid #1f6fb2; padding: 8px 12px; margin: 0 0 12px; }
+  .warn { background: #fff6e0; border-left: 3px solid #d39b00; padding: 8px 12px; margin: 8px 0; }
+  .err { background: #fdf3f3; border-left: 3px solid #b4232c; padding: 8px 12px; margin: 8px 0; }
+  ul.reasons { margin: 4px 0 0 18px; padding: 0; }
+  button, .btn { font-family: inherit; font-size: 13px; font-weight: 600; color: #fff; background: #16324f; border: 0;
+                 border-radius: 4px; padding: 6px 14px; cursor: pointer; text-decoration: none; display: inline-block; }
+  button.light, .btn.light { color: #16324f; background: #e8eef5; }
+  form.inline { display: inline; }
+  input[type=text], input[type=number], input[type=date], select, textarea { font-family: inherit; font-size: 13px; padding: 4px 6px;
+         border: 1px solid #cfd6de; border-radius: 4px; }
+  .form p { margin: 0 0 12px; } .form label { display: block; font-weight: 600; margin-bottom: 2px; }
+  .helptext { display: block; color: #7b8794; font-size: 11.5px; }
+  .errorlist { color: #b4232c; margin: 2px 0; padding-left: 18px; }
+  details summary { cursor: pointer; color: #1f5f99; }
+  @media print {
+    @page { size: letter; margin: 0.5in; }
+    body { background: #fff; font-size: 10.5px; }
+    .toolbar, .noprint { display: none !important; }
+    .page { border: 0; margin: 0; padding: 0; max-width: none; }
+    thead th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .badge, tr.diff td, tr.bad td, tr.grouprow td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    tr { page-break-inside: avoid; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+<div class="toolbar">
+  <span class="title">TPS QA &middot; recalculation comparison</span>
+  <a href="{% url 'qa:overview' %}" class="{% if section == 'dose' %}on{% endif %}">Dose grids</a>
+  <a href="{% url 'qa:constraints' %}" class="{% if section == 'constraints' %}on{% endif %}">Constraints</a>
+  <a href="{% url 'qa:ct' %}" class="{% if section == 'ct' %}on{% endif %}">CT numbers</a>
+  <a href="{% url 'qa:import' %}">Import</a>
+  <a href="{% url 'qa:exports' %}">Exports</a>
+  <a href="{% url 'qa:manual_pair' %}">Pair by hand</a>
+  <a href="{% url 'qa:report' %}">QA report</a>
+  <a href="{% url 'qa:summary_csv' %}">Summary CSV</a>
+  <a href="{% url 'qa:audit' %}">Audit trail</a>
+  <a href="{% url 'qa:settings' %}">Settings</a>
+</div>
+<div class="page">
+  {% for m in messages %}<div class="msg noprint">{{ m }}</div>{% endfor %}
+  {% block content %}{% endblock %}
+</div>
+</body>
+</html>

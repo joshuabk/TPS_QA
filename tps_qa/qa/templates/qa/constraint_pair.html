@@ -1,0 +1,41 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}Constraints: {{ pair.new.group }} / {{ pair.new.plan }} — TPS QA{% endblock %}
+{% block content %}
+<h1>{{ pair.new.group }}: {{ pair.old.plan }} → {{ pair.new.plan }}</h1>
+<p class="muted small">Constraint set comparison &middot; <a href="{% url 'qa:pair' pair.pk %}">go to the dose grid comparison for this pair</a> &middot; <a href="{% url 'qa:constraints' %}">all constraint comparisons</a></p>
+{% if c %}
+<p><span class="badge {{ pair.constraint_status }}">{{ pair.STATUS_LABELS|get:pair.constraint_status }}</span>
+  <span class="muted">Compared {{ pair.compared_at|date:"Y-m-d H:i" }}.</span></p>
+{% if pair.constraint_reasons %}<ul class="reasons">{% for r in pair.constraint_reasons %}<li>{{ r|refword }}</li>{% endfor %}</ul>{% endif %}
+
+<div class="cards">
+  <div class="card"><div class="k">Constraints</div><div class="v">{{ c.rows }}</div><div class="s">{{ c.new_set }}</div></div>
+  <div class="card"><div class="k">Values the same</div><div class="v">{{ same }}</div><div class="s">of {{ c.rows }}</div></div>
+  <div class="card"><div class="k">Values changed</div><div class="v">{{ c.values_changed }}</div><div class="s">largest {{ c.largest_change|num:3 }} ({{ pair.constraint_largest_pct|apct }})</div></div>
+  <div class="card"><div class="k">Outside {{ pair.constraint_tol }} %</div><div class="v">{{ pair.constraint_outside }}</div><div class="s">percent of the reference value</div></div>
+  <div class="card"><div class="k">Structure volumes changed</div><div class="v">{{ c.volumes_changed }}</div></div>
+</div>
+
+<h2>Plans</h2>
+<table>
+  <thead><tr><th class="l">Item</th><th class="l">Reference</th><th class="l">New</th></tr></thead>
+  <tbody>
+    <tr><td class="l">Plan</td><td class="l"><a href="{% url 'qa:constraint_plan' pair.old.pk %}">{{ pair.old.plan }}</a></td><td class="l"><a href="{% url 'qa:constraint_plan' pair.new.pk %}">{{ pair.new.plan }}</a></td></tr>
+    <tr><td class="l">Constraint set</td><td class="l">{{ c.old_set }}</td><td class="l">{{ c.new_set }}</td></tr>
+    <tr><td class="l">Exported</td><td class="l">{{ pair.old.exported|date:"Y-m-d H:i:s" }}</td><td class="l">{{ pair.new.exported|date:"Y-m-d H:i:s" }}</td></tr>
+    <tr><td class="l">Calculated (from logs)</td><td class="l">{{ pair.old.log_calculated|date:"Y-m-d H:i:s"|default:"unknown" }}</td><td class="l">{{ pair.new.log_calculated|date:"Y-m-d H:i:s"|default:"unknown" }}</td></tr>
+    <tr><td class="l">Script's own report</td>
+      <td class="l">{% if old_export.html_path %}<a href="{% url 'qa:export_html' old_export.pk %}">open</a>{% else %}—{% endif %}</td>
+      <td class="l">{% if new_export.html_path %}<a href="{% url 'qa:export_html' new_export.pk %}">open</a>{% else %}—{% endif %}</td></tr>
+    <tr><td class="l">Source file</td><td class="l mono small" style="word-break:break-all">{{ old_export.csv_path }}</td><td class="l mono small" style="word-break:break-all">{{ new_export.csv_path }}</td></tr>
+  </tbody>
+</table>
+
+<h2>All constraint values, reference and new side by side</h2>
+{% include "qa/_constraint_compare_table.html" %}
+<p class="muted small">Change is new − reference, in the constraint's own unit; the percentage is of the reference value. Rows in red changed by more than the tolerance; rows in yellow changed by less, or changed in structure volume.</p>
+{% else %}
+<p class="muted">No constraint set in {% if pair.old.constraint_export %}the new{% elif pair.new.constraint_export %}the reference{% else %}either{% endif %} export, so there is nothing to compare.</p>
+{% endif %}
+{% endblock %}

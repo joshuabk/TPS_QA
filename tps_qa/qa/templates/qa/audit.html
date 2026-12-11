@@ -1,0 +1,11 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}Audit trail — TPS QA{% endblock %}
+{% block content %}
+<h1>Audit trail</h1>
+<p class="muted">Everything done in the app, newest first: imports, comparisons, settings changes, pairs made or hidden, Eclipse readings, downloads and sign-offs. “User” is the Windows account the app runs under.</p>
+<table><thead><tr><th class="l">When</th><th class="l">User</th><th class="l">Action</th><th class="l">What</th></tr></thead>
+<tbody>{% for e in entries %}<tr><td class="l nowrap">{{ e.at|date:"Y-m-d H:i:s" }}</td><td class="l">{{ e.user }}</td><td class="l">{{ e.action }}</td>
+<td class="l">{{ e.summary|refword }}{% if e.pair %} <a href="{% url 'qa:pair' e.pair.pk %}">(pair)</a>{% endif %}</td></tr>
+{% empty %}<tr><td class="l" colspan="4">Nothing recorded yet.</td></tr>{% endfor %}</tbody></table>
+{% endblock %}

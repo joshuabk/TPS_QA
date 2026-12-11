@@ -1,0 +1,26 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}Constraints: {{ pe.group }} / {{ pe.plan }} — TPS QA{% endblock %}
+{% block content %}
+<h1>{{ pe.group }}: {{ pe.plan }}</h1>
+<p class="muted small">All constraints for one plan, as the export script wrote them &middot; <a href="{% url 'qa:constraints' %}">all constraint comparisons</a></p>
+<div class="cards">
+  <div class="card"><div class="k">Constraint set</div><div class="v" style="font-size:16px">{{ export.constraint_set_name }}</div><div class="s">{{ rows|length }} constraints</div></div>
+</div>
+<p>Exported {{ pe.exported|date:"Y-m-d H:i:s" }}{% if pe.log_calculated %}; calculated {{ pe.log_calculated|date:"Y-m-d H:i:s" }} (from logs){% endif %}.
+  {% if export.html_path %}<a href="{% url 'qa:export_html' export.pk %}">Open the script's own report</a>.{% endif %}</p>
+{% if pairs %}<p>Compared in: {% for p in pairs %}<a href="{% url 'qa:constraint_pair' p.pk %}">{{ p.old.plan }} → {{ p.new.plan }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+{% else %}<p class="muted">This plan is not in any pair.</p>{% endif %}
+
+<h2>All constraints</h2>
+<table>
+  <thead><tr><th>Line</th><th class="l">Structure</th><th class="l">Matched in plan</th><th>Volume (cm³)</th><th class="l">Metric</th><th>Value found in plan</th><th class="l">Note</th></tr></thead>
+  <tbody>{% for r in rows %}
+    <tr><td>{{ r.row_number }}</td><td class="l">{{ r.protocol_structure }}</td><td class="l">{{ r.matched_structure|default:"—" }}</td>
+      <td>{{ r.structure_volume_cc|num }}</td><td class="l">{{ r.metric }}</td>
+      <td class="nowrap">{{ r.plan_value|num:3 }}{% if r.plan_value is not None %} {{ r.unit }}{% endif %}</td>
+      <td class="l small">{{ r.note|refword }}</td></tr>
+  {% endfor %}</tbody>
+</table>
+<p class="muted small mono" style="word-break:break-all">Source file: {{ export.csv_path }}</p>
+{% endblock %}

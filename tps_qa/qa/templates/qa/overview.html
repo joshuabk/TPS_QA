@@ -1,0 +1,26 @@
+{% extends "qa/base.html" %}
+{% block content %}
+<h1>Dose grid comparisons</h1>
+<p class="muted">One row per pair of calculations, grouped by course. The status here covers the dose grid, field doses and plan inputs only; <a href="{% url 'qa:constraints' %}">constraint sets</a> and <a href="{% url 'qa:ct' %}">CT numbers</a> have their own sections. Tolerance {{ settings.dose_tolerance_percent }} %
+  ({{ settings.get_difference_mode_display|lower }}); pass rule: {{ settings.get_pass_rule_display|lower }}{% if settings.pass_rule == "fraction" %} ({{ settings.pass_fraction_percent }} %){% endif %}.
+  {{ n_exports }} plan export(s) imported{% if last_import %}, last import {{ last_import.started|date:"Y-m-d H:i" }}{% endif %}.</p>
+
+<div class="cards">
+  {% for label, status, n in counts %}
+  <div class="card"><div class="k">{{ label }}</div><div class="v"><span class="badge {{ status }}">{{ n }}</span></div></div>
+  {% endfor %}
+</div>
+
+<p class="noprint">
+  <a class="btn" href="{% url 'qa:import' %}">Import exports</a>
+  <a class="btn light" href="{% url 'qa:manual_pair' %}">Pair by hand</a>
+  <a class="btn light" href="{% url 'qa:report' %}">Printable QA report</a>
+  <a class="btn light" href="{% url 'qa:summary_csv' %}">Download summary CSV</a>
+  <form class="inline" method="post" action="{% url 'qa:recompare_all' %}">{% csrf_token %}<button class="light" type="submit">Compare all again</button></form>
+  {% if show_hidden %}<a href="?">Hide hidden pairs</a>{% else %}<a href="?hidden=1">Show hidden pairs</a>{% endif %}
+</p>
+
+{% include "qa/_pair_rows.html" %}
+<p class="muted small">Dose differences are new − reference. "Largest" is the point with the largest percentage difference; its difference in cGy is shown below it.
+  Points present in only one file are below the other file's threshold and are compared against that threshold.</p>
+{% endblock %}

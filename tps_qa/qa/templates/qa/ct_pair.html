@@ -1,0 +1,60 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}CT: {{ pair.new.group }} / {{ pair.new.plan }} — TPS QA{% endblock %}
+{% block content %}
+<h1>{{ pair.new.group }}: {{ pair.old.plan }} → {{ pair.new.plan }}</h1>
+<p class="muted small">CT number and density comparison &middot; <a href="{% url 'qa:pair' pair.pk %}">dose grid comparison for this pair</a>{% if pair.constraint_summary %} &middot; <a href="{% url 'qa:constraint_pair' pair.pk %}">constraint comparison</a>{% endif %} &middot; <a href="{% url 'qa:ct' %}">all CT comparisons</a></p>
+{% if c %}
+<p><span class="badge {{ pair.ct_status }}">{{ pair.STATUS_LABELS|get:pair.ct_status }}</span> <span class="muted">Compared {{ pair.compared_at|date:"Y-m-d H:i" }}.</span></p>
+{% if pair.ct_reasons %}<ul class="reasons">{% for r in pair.ct_reasons %}<li>{{ r|refword }}</li>{% endfor %}</ul>{% endif %}
+
+{% if not c.not_comparable and not c.error %}
+<div class="cards">
+  <div class="card"><div class="k">Points compared</div><div class="v">{{ c.points_both }}</div><div class="s">{{ c.points_old_only }} only in reference, {{ c.points_new_only }} only in new</div></div>
+  <div class="card"><div class="k">CT numbers that differ</div><div class="v">{{ c.points_differ }}</div><div class="s">largest {{ c.max_abs_hu_diff|num:1 }} HU</div></div>
+  {% if c.stats %}<div class="card"><div class="k">Reference CT numbers</div><div class="v" style="font-size:16px">{{ c.stats.old.min }} to {{ c.stats.old.max }} HU</div><div class="s">mean {{ c.stats.old.mean }} HU</div></div>
+  <div class="card"><div class="k">New CT numbers</div><div class="v" style="font-size:16px">{{ c.stats.new.min }} to {{ c.stats.new.max }} HU</div><div class="s">mean {{ c.stats.new.mean }} HU</div></div>{% endif %}
+  <div class="card"><div class="k">Electron density</div><div class="v" style="font-size:16px">{% if c.has_density %}{{ c.density_points_differ }} point(s) differ{% else %}not in the export{% endif %}</div>
+    <div class="s">{% if c.has_density %}largest {{ c.max_abs_density_diff }}{% else %}see the note below{% endif %}</div></div>
+</div>
+{% endif %}
+
+<h2>Image and density inputs <span class="note">differing rows highlighted</span></h2>
+<table>
+  <thead><tr><th class="l">Item</th><th class="l">Reference</th><th class="l">New</th></tr></thead>
+  <tbody>
+    <tr class="{% if pair.old.image_id != pair.new.image_id %}diff{% endif %}"><td class="l">Image</td><td class="l">{{ pair.old.image_id }}</td><td class="l">{{ pair.new.image_id }}</td></tr>
+    <tr class="{% if pair.old.image_series_uid != pair.new.image_series_uid %}diff{% endif %}"><td class="l">Image series UID</td><td class="l mono small">{{ pair.old.image_series_uid }}</td><td class="l mono small">{{ pair.new.image_series_uid }}</td></tr>
+    <tr class="{% if pair.old.imaging_device != pair.new.imaging_device %}diff{% endif %}"><td class="l">Imaging device <span class="muted">(selects the CT calibration curve)</span></td><td class="l">{{ pair.old.imaging_device|default:"—" }}</td><td class="l">{{ pair.new.imaging_device|default:"—" }}</td></tr>
+    {% for d in assigned %}<tr class="{% if d.differs %}diff{% endif %}"><td class="l">{{ d.item }} <span class="muted">(HU)</span></td><td class="l">{{ d.old }}</td><td class="l">{{ d.new }}</td></tr>
+    {% empty %}<tr><td class="l">Assigned CT numbers</td><td class="l muted">none</td><td class="l muted">none</td></tr>{% endfor %}
+    <tr><td class="l">Grid spacing (mm)</td><td class="l">{{ old_export.spacing_mm|num }}</td><td class="l">{{ new_export.spacing_mm|num }}</td></tr>
+    <tr><td class="l">Points in file</td><td class="l">{{ c.points_old|default:old_export.points }}</td><td class="l">{{ c.points_new|default:new_export.points }}</td></tr>
+    <tr class="{% if c.density_table_changed %}diff{% endif %}"><td class="l">Density in the export</td><td class="l">{{ c.density_source.old|default:"not exported" }}</td><td class="l">{{ c.density_source.new|default:"not exported" }}</td></tr>
+    {% if c.density_table.old or c.density_table.new %}<tr class="{% if c.density_table_changed %}diff{% endif %}"><td class="l">Typed CT-to-density table <span class="muted">(HU, density)</span></td>
+      <td class="l mono small">{% for r in c.density_table.old %}{{ r.0 }}, {{ r.1 }}<br>{% endfor %}</td><td class="l mono small">{% for r in c.density_table.new %}{{ r.0 }}, {{ r.1 }}<br>{% endfor %}</td></tr>{% endif %}
+    <tr><td class="l">Source file</td><td class="l mono small" style="word-break:break-all">{{ old_export.csv_path }}</td><td class="l mono small" style="word-break:break-all">{{ new_export.csv_path }}</td></tr>
+    <tr class="{% if c.files.old.unchanged_since_import is False or c.files.new.unchanged_since_import is False %}bad{% endif %}"><td class="l">File fingerprint (SHA-256)</td>
+      <td class="l mono small" style="word-break:break-all">{{ c.files.old.sha256|default:old_export.csv_sha256|default:"—" }}{% if c.files.old.unchanged_since_import is False %}<br>CHANGED SINCE IMPORT{% endif %}</td>
+      <td class="l mono small" style="word-break:break-all">{{ c.files.new.sha256|default:new_export.csv_sha256|default:"—" }}{% if c.files.new.unchanged_since_import is False %}<br>CHANGED SINCE IMPORT{% endif %}</td></tr>
+  </tbody>
+</table>
+<div class="warn">{% if c.has_density %}The density column is the CT number converted with the table typed into the script. It is not read from Eclipse.{% else %}The export script does not read electron density from Eclipse, and no CT-to-density table is typed into the script, so there are no density values to compare.{% endif %}
+  If the CT numbers, the imaging device and the assigned CT numbers are unchanged, the density Eclipse uses is unchanged unless the calibration curve itself was edited.</div>
+
+{% if c.worst_points %}
+<h2>CT numbers that differ <span class="note">largest first, up to 50</span></h2>
+<table><thead><tr><th>x (mm)</th><th>y (mm)</th><th>z (mm)</th><th>Reference (HU)</th><th>New (HU)</th></tr></thead>
+  <tbody>{% for p in c.worst_points %}<tr class="bad"><td>{{ p.x }}</td><td>{{ p.y }}</td><td>{{ p.z }}</td><td>{{ p.old }}</td><td>{{ p.new }}</td></tr>{% endfor %}</tbody></table>
+{% endif %}
+
+{% if c.sample_points %}
+<h2>Points to check by hand in Eclipse <span class="note">DICOM coordinates</span></h2>
+<table><thead><tr><th>x (mm)</th><th>y (mm)</th><th>z (mm)</th><th>Reference (HU)</th><th>New (HU)</th><th>Difference (HU)</th>{% if c.has_density %}<th>Reference density</th><th>New density</th>{% endif %}<th class="l">Why this point</th></tr></thead>
+  <tbody>{% for p in c.sample_points %}<tr class="{% if p.diff %}bad{% endif %}"><td>{{ p.x }}</td><td>{{ p.y }}</td><td>{{ p.z }}</td><td>{{ p.old }}</td><td>{{ p.new }}</td><td>{{ p.diff }}</td>{% if c.has_density %}<td>{{ p.old_density }}</td><td>{{ p.new_density }}</td>{% endif %}<td class="l">{{ p.why }}</td></tr>{% endfor %}</tbody></table>
+<p class="muted small">The same points are chosen every time for the same files. Open the CT grid CSV files named above to see every point.</p>
+{% elif not c.not_comparable and not c.error %}<p class="muted">Press “Compare all again” on the Dose grids page to add hand-check points to this page.</p>{% endif %}
+{% else %}
+<p class="muted">No CT grid in one or both exports (the script exports CT grids for prostate and head &amp; neck plans only).</p>
+{% endif %}
+{% endblock %}

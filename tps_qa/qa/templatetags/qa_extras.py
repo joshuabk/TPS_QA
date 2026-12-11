@@ -1,0 +1,86 @@
+import re
+
+from django import template
+from django.utils.safestring import mark_safe
+
+from ..services import svg
+
+register = template.Library()
+
+
+@register.filter
+def pct(v, nd=2):
+    if v is None or v == "":
+        return "—"
+    v = float(v)
+    if abs(v) >= 1e8:
+        return "∞ %"
+    return f"{v:+.{nd}f} %" if v else f"0 %"
+
+
+@register.filter
+def apct(v, nd=2):
+    """Unsigned percent."""
+    if v is None or v == "":
+        return "—"
+    v = float(v)
+    if abs(v) >= 1e8:
+        return "∞ %"
+    return f"{v:.{nd}f} %"
+
+
+@register.filter
+def cgy(v, nd=2):
+    if v is None or v == "":
+        return "—"
+    v = float(v)
+    return f"{v:+.{nd}f} cGy" if v else "0 cGy"
+
+
+@register.filter
+def acgy(v, nd=2):
+    if v is None or v == "":
+        return "—"
+    return f"{float(v):.{nd}f} cGy"
+
+
+@register.filter
+def num(v, nd=2):
+    if v is None or v == "":
+        return "—"
+    try:
+        return f"{float(v):.{nd}f}".rstrip("0").rstrip(".") if nd else f"{float(v):.0f}"
+    except (TypeError, ValueError):
+        return v
+
+
+@register.filter
+def refword(v):
+    """Show the older calculation as 'reference' in text that was saved with the word 'old'."""
+    if not isinstance(v, str):
+        return v
+    v = re.sub(r"\bOld\b", "Reference", v)
+    return re.sub(r"\bold\b", "reference", v)
+
+
+@register.filter
+def get(d, key):
+    try:
+        return d.get(key)
+    except AttributeError:
+        return None
+
+
+@register.simple_tag
+def svg_histogram(hist, tol, unit="%"):
+    return mark_safe(svg.histogram(hist or {}, tol, unit))
+
+
+@register.simple_tag
+def svg_scatter(points, tol, mode_label, which=1, unit="%"):
+    return mark_safe(svg.scatter(points or [], tol, mode_label, which, unit))
+
+
+@register.simple_tag
+def svg_plane(plane, tol, marker, key="pct", unit="%"):
+    return mark_safe(svg.plane_map(plane, tol, marker, key, unit))

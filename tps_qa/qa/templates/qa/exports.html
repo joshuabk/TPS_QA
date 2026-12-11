@@ -1,0 +1,25 @@
+{% extends "qa/base.html" %}
+{% block title %}Exports — TPS QA{% endblock %}
+{% block content %}
+<h1>Imported exports</h1>
+<p class="muted">Each row is one plan in one export run, with the files the script wrote for it. Use “reference” and “new” to start a pair by hand.</p>
+<table><thead><tr><th class="l">Plan</th><th class="l">Exported</th><th class="l">Time in export</th><th class="l">Calculated (logs)</th><th class="l">Algorithm builds</th><th>Order</th><th class="l">Image</th><th>Total MU</th><th class="l">Files</th><th class="l noprint">Pair by hand</th></tr></thead>
+<tbody>
+{% for group, items in groups.items %}
+<tr class="grouprow"><td colspan="10">{{ group }}</td></tr>
+{% for pe in items %}
+<tr><td class="l">{{ pe.plan }}<br><span class="muted small">{{ pe.site }}</span></td>
+  <td class="l">{{ pe.exported|date:"Y-m-d H:i" }}</td>
+  <td class="l">{{ pe.calculated|date:"Y-m-d H:i"|default:"unknown" }}<br><span class="muted small">{{ pe.calculated_source }}</span></td>
+  <td class="l">{{ pe.log_calculated|date:"Y-m-d H:i"|default:"—" }}</td>
+  <td class="l small">{{ pe.algorithm_builds|join:", "|default:"—" }}</td>
+  <td>{{ pe.calc_order|default:"—" }}/{{ pe.calc_order_of|default:"—" }}</td>
+  <td class="l small">{{ pe.image_id }}<br><span class="muted">{{ pe.imaging_device }}</span></td>
+  <td>{{ pe.total_mu|floatformat:2 }}</td>
+  <td class="l small">{% for e in pe.exports.all %}{{ e.get_export_type_display }}{% if e.spacing_mm %} ({{ e.spacing_mm|floatformat:"-1" }} mm){% endif %}{% if e.field_sum_diff_percent and e.field_sum_diff_percent > 1 %} <span class="badge fail" title="field doses do not add up to the plan dose">field sum {{ e.field_sum_diff_percent|floatformat:0 }} %</span>{% endif %}<br>{% endfor %}</td>
+  <td class="l noprint small"><a href="{% url 'qa:manual_pair' %}?old={{ pe.pk }}">as reference</a> · <a href="{% url 'qa:manual_pair' %}?new={{ pe.pk }}">as new</a></td></tr>
+{% endfor %}
+{% empty %}<tr><td class="l" colspan="10">Nothing imported yet.</td></tr>
+{% endfor %}
+</tbody></table>
+{% endblock %}

@@ -1,0 +1,67 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}Constraints — TPS QA{% endblock %}
+{% block content %}
+<h1>Constraint set comparisons</h1>
+<p class="muted">One row per pair of plans that both have a constraint set. The app compares the dose or volume value the script found for each constraint in the reference plan with the same value in the new plan.
+  <b>Pass</b> when every value is the same, <b>Review</b> when a value or structure volume changed by no more than the tolerance, <b>Fail</b> when a value changed by more than the tolerance (percent of the reference value; the same tolerance as the dose grids).
+  Dose grids have <a href="{% url 'qa:overview' %}">their own section</a>.</p>
+
+<div class="cards">
+  {% for label, status, n in counts %}
+  <div class="card"><div class="k">{{ label }}</div><div class="v"><span class="badge {{ status }}">{{ n }}</span></div></div>
+  {% endfor %}
+</div>
+
+<p class="noprint">
+  {% if show_all %}<a class="btn light" href="?{% if show_hidden %}hidden=1{% endif %}">Show the summary only</a>
+  {% else %}<a class="btn" href="?all=1{% if show_hidden %}&hidden=1{% endif %}">Show every constraint for every pair on this page</a>{% endif %}
+  <button class="light" onclick="window.print()">Print</button>
+  {% if show_hidden %}<a href="?{% if show_all %}all=1{% endif %}">Hide hidden pairs</a>{% else %}<a href="?hidden=1{% if show_all %}&all=1{% endif %}">Show hidden pairs</a>{% endif %}
+</p>
+
+<h2>Reference plan compared with new plan</h2>
+{% if not show_all %}
+<table>
+  <thead><tr><th class="l">Reference</th><th class="l">New</th><th class="l">Constraint set</th><th class="l">Status</th>
+    <th>Constraints</th><th>Values changed</th><th>Outside tolerance</th><th>Largest change</th><th>Largest change (%)</th><th>Volumes changed</th><th class="l noprint"></th></tr></thead>
+  <tbody>
+  {% for group, pairs in groups.items %}
+    <tr class="grouprow"><td colspan="11">{{ group }}</td></tr>
+    {% for p in pairs %}{% with c=p.constraint_summary %}
+    <tr class="{% if p.constraint_status == 'fail' %}bad{% elif p.constraint_status == 'review' %}diff{% endif %}">
+      <td class="l"><a href="{% url 'qa:constraint_pair' p.pk %}">{{ p.old.plan }}</a></td><td class="l">{{ p.new.plan }}</td>
+      <td class="l">{{ c.new_set }}{% if c.old_set != c.new_set %}<br><span class="muted small">reference: {{ c.old_set }}</span>{% endif %}</td>
+      <td class="l"><span class="badge {{ p.constraint_status }}">{{ p.STATUS_LABELS|get:p.constraint_status }}</span>
+        {% if p.constraint_reasons %}<ul class="reasons small">{% for r in p.constraint_reasons %}<li>{{ r|refword }}</li>{% endfor %}</ul>{% endif %}</td>
+      <td>{{ c.rows }}</td>
+      <td>{{ c.values_changed }}</td><td>{{ p.constraint_outside }}</td><td>{{ c.largest_change|num:3 }}</td>
+      <td class="nowrap">{{ p.constraint_largest_pct|apct }}</td><td>{{ c.volumes_changed }}</td>
+      <td class="l noprint"><a href="{% url 'qa:constraint_pair' p.pk %}">all constraints</a>{% if p.hidden %}<br><span class="muted">hidden</span>{% endif %}</td>
+    </tr>{% endwith %}{% endfor %}
+  {% empty %}
+    <tr><td class="l" colspan="11">No pair has a constraint set on both sides yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  {% for group, pairs in groups.items %}{% for p in pairs %}
+  <h3>{{ group }}: {{ p.old.plan }} → {{ p.new.plan }} &nbsp;<span class="badge {{ p.constraint_status }}">{{ p.STATUS_LABELS|get:p.constraint_status }}</span>
+    <span class="muted small">{{ p.constraint_summary.new_set }}; {{ p.constraint_summary.values_changed }} of {{ p.constraint_summary.rows }} value(s) changed, largest {{ p.constraint_largest_pct|apct }}</span></h3>
+  {% include "qa/_constraint_compare_table.html" with rows=p.c_rows %}
+  {% endfor %}{% empty %}<p class="muted">No pair has a constraint set on both sides yet.</p>{% endfor %}
+{% endif %}
+<p class="muted small">Change is new − reference, in the constraint's own unit; the percentage is of the reference value. Rows in red changed by more than the tolerance; rows in yellow changed by less, or changed in structure volume.</p>
+
+<h2>Every plan with a constraint set <span class="note">paired or not</span></h2>
+<table>
+  <thead><tr><th class="l">Group (course)</th><th class="l">Plan</th><th class="l">Exported</th><th class="l">Constraint set</th><th>Constraints</th><th class="l">In a pair</th><th class="l noprint"></th></tr></thead>
+  <tbody>{% for x in plans %}
+    <tr><td class="l">{{ x.pe.group }}</td><td class="l"><a href="{% url 'qa:constraint_plan' x.pe.pk %}">{{ x.pe.plan }}</a></td>
+      <td class="l">{{ x.pe.exported|date:"Y-m-d H:i" }}</td><td class="l">{{ x.export.constraint_set_name }}</td>
+      <td>{{ x.rows }}</td>
+      <td class="l">{% if x.paired %}yes{% else %}<span class="muted">no</span>{% endif %}</td>
+      <td class="l noprint"><a href="{% url 'qa:constraint_plan' x.pe.pk %}">all constraints</a></td></tr>
+  {% empty %}<tr><td class="l" colspan="7">No imported plan has a constraint set.</td></tr>{% endfor %}</tbody>
+</table>
+{% endblock %}

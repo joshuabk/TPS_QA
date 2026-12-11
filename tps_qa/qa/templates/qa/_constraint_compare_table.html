@@ -1,0 +1,16 @@
+{% load qa_extras %}
+<table>
+  <thead><tr><th class="l">Structure</th><th class="l">Matched in plan</th><th class="l">Metric</th>
+    <th>Reference value</th><th>New value</th><th>Change</th><th>Change (%)</th>
+    <th>Reference volume (cm³)</th><th>New volume (cm³)</th><th>Volume change (cm³)</th></tr></thead>
+  <tbody>{% for r in rows %}
+    <tr class="{% if r.outside %}bad{% elif r.change or r.volume_changed or r.only_in %}diff{% endif %}">
+      <td class="l">{{ r.protocol_structure }}</td><td class="l">{{ r.matched_structure|default:"—" }}</td><td class="l">{{ r.metric }}</td>
+      <td class="nowrap">{{ r.old_value|num:3 }}{% if r.old_value is not None %} {{ r.unit }}{% endif %}</td>
+      <td class="nowrap">{{ r.new_value|num:3 }}{% if r.new_value is not None %} {{ r.unit }}{% endif %}{% if r.only_in %} <span class="muted">(only in {{ r.only_in|refword }})</span>{% endif %}</td>
+      <td class="nowrap">{% if r.change is not None %}{% if r.change %}{{ r.change|floatformat:"-3" }} {{ r.unit }}{% else %}0{% endif %}{% else %}—{% endif %}</td>
+      <td class="nowrap">{% if r.change_percent is not None %}{{ r.change_percent|pct }}{% else %}—{% endif %}</td>
+      <td>{{ r.old_volume_cc|num }}</td><td>{{ r.new_volume_cc|num }}</td>
+      <td>{% if r.volume_change is not None %}{{ r.volume_change|num:3 }}{% else %}—{% endif %}</td></tr>
+  {% empty %}<tr><td class="l" colspan="10">No constraint lines.</td></tr>{% endfor %}</tbody>
+</table>

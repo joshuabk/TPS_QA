@@ -1,0 +1,7 @@
+{% extends "qa/base.html" %}
+{% block title %}Pair by hand — TPS QA{% endblock %}
+{% block content %}
+<h1>Pair by hand</h1>
+<p>Choose the reference (reference) calculation and the one to check against it. Use this when the automatic pairing did not match a recalculated copy, for example because it was renamed. Dose grids are compared only if both are on the same image, structure set, spacing and body structure.</p>
+<form method="post" class="form">{% csrf_token %}{{ form.as_p }}<button type="submit">Create pair and compare</button></form>
+{% endblock %}

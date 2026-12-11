@@ -1,0 +1,34 @@
+{% extends "qa/base.html" %}
+{% block title %}Import — TPS QA{% endblock %}
+{% block content %}
+<h1>Import exports</h1>
+<p>Press <b>Choose folder and import</b>, pick the folder the Eclipse script writes to, and the app does the rest: it reads every
+<span class="mono">.json</span> file in it and the files each one names, pairs reference with new calculations, and runs the
+comparisons. Files already imported are skipped, so you can import the same folder again after each export.</p>
+
+{% if picker_error %}<div class="err">{{ picker_error }}</div>{% endif %}
+{% if run %}
+<div class="msg">
+<b>Imported {{ run.folder }}</b>: {{ run.json_found }} JSON file(s) found, {{ run.imported }} imported, {{ run.already_known }} already known;
+{{ run.pairs_created }} new pair(s) created and compared. <a href="{% url 'qa:overview' %}">Go to the overview</a>.
+{% if not run.json_found and not run.problems %}<div class="warn">There are no export (.json) files in that folder. Choose the folder that holds the files themselves, not the one above it.</div>{% endif %}
+{% if run.problems %}<div class="warn"><b>{{ run.problems|length }} problem(s):</b>
+  <ul class="reasons">{% for p in run.problems %}<li><span class="mono">{{ p.file }}</span>: {{ p.problem }}</li>{% endfor %}</ul></div>{% endif %}
+</div>
+{% endif %}
+
+<form method="post" style="margin:16px 0">{% csrf_token %}<input type="hidden" name="action" value="choose">
+  <button type="submit" style="font-size:15px;padding:9px 20px">Choose folder and import…</button>
+  <span class="muted small">A folder window opens. If you don't see it, look for it on the taskbar. A large folder can take a minute.</span>
+</form>
+{% if last_folder %}<p class="muted small">Last folder: <span class="mono">{{ last_folder }}</span></p>{% endif %}
+<details style="margin-top:6px" {% if picker_error %}open{% endif %}><summary>Or paste a folder path</summary>
+  <form method="post" style="margin-top:6px">{% csrf_token %}<input type="text" name="folder" size="70" value="{{ last_folder }}"> <button class="light" type="submit">Import</button></form>
+</details>
+
+<h2>Earlier imports</h2>
+<table><thead><tr><th class="l">When</th><th class="l">Folder</th><th>JSON found</th><th>Imported</th><th>Known</th><th>New pairs</th><th>Problems</th><th class="l"></th></tr></thead>
+<tbody>{% for r in runs %}<tr><td class="l">{{ r.started|date:"Y-m-d H:i" }}</td><td class="l mono">{{ r.folder }}</td><td>{{ r.json_found }}</td><td>{{ r.imported }}</td><td>{{ r.already_known }}</td><td>{{ r.pairs_created }}</td><td>{{ r.problems|length }}</td>
+  <td class="l"><form class="inline" method="post">{% csrf_token %}<input type="hidden" name="folder" value="{{ r.folder }}"><button class="light" type="submit">Import again</button></form></td></tr>
+{% empty %}<tr><td class="l" colspan="8">None yet.</td></tr>{% endfor %}</tbody></table>
+{% endblock %}

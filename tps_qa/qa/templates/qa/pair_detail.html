@@ -1,0 +1,143 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}{{ pair.new.group }} / {{ pair.new.plan }} — TPS QA{% endblock %}
+{% block content %}
+<h1>{{ pair.new.group }}: {{ pair.old.plan }} → {{ pair.new.plan }}</h1>
+<p class="muted small">Dose grid comparison{% if pair.constraint_summary %} &middot; <a href="{% url 'qa:constraint_pair' pair.pk %}">go to the constraint comparison for this pair</a>{% endif %}</p>
+<p><span class="badge {{ pair.dose_status_shown }}">{{ pair.STATUS_LABELS|get:pair.dose_status_shown }}</span>
+  <span class="muted">{{ pair.get_how_paired_display }}. Compared {{ pair.compared_at|date:"Y-m-d H:i" }} with tolerance
+  {{ s.dose_tolerance_percent }} % {{ mode_label }}, pass rule “{% if s.pass_rule == 'all' %}every point within tolerance{% else %}{{ s.pass_fraction_percent }} % of points{% endif %}”.</span></p>
+{% if pair.dose_reasons_shown %}<ul class="reasons">{% for r in pair.dose_reasons_shown %}<li>{{ r|refword }}</li>{% endfor %}</ul>{% endif %}
+{% if pair.error %}<div class="err">{{ pair.error|refword }}</div>{% endif %}
+{% if pair.note %}<p class="muted">Note: {{ pair.note }}</p>{% endif %}
+
+<p class="noprint">
+  <a class="btn" href="{% url 'qa:pair_check' pair.pk %}">Hand-check sheet and traceability</a>
+  {% if pair.comparable %}<a class="btn light" href="{% url 'qa:pair_points_csv' pair.pk %}">Download every point (CSV)</a>{% endif %}
+  <form class="inline" method="post" action="{% url 'qa:pair_recompare' pair.pk %}">{% csrf_token %}<button class="light">Compare again with current settings</button></form>
+  <form class="inline" method="post" action="{% url 'qa:pair_hide' pair.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'qa:pair' pair.pk %}"><button class="light">{% if pair.hidden %}Show in overview and report{% else %}Hide from overview and report{% endif %}</button></form>
+</p>
+
+{# ------------------------------------------------------------------ #}
+<h2>Identification <span class="note">differing fields highlighted</span></h2>
+<table>
+  <thead><tr><th class="l">Item</th><th class="l">Reference</th><th class="l">New</th></tr></thead>
+  <tbody>
+    <tr><td class="l">Group (course)</td><td class="l">{{ pair.old.group }}</td><td class="l">{{ pair.new.group }}</td></tr>
+    <tr class="{% if pair.old.plan != pair.new.plan %}diff{% endif %}"><td class="l">Plan</td><td class="l">{{ pair.old.plan }}</td><td class="l">{{ pair.new.plan }}</td></tr>
+    <tr><td class="l">Site</td><td class="l">{{ pair.old.site }}</td><td class="l">{{ pair.new.site }}</td></tr>
+    <tr><td class="l">Exported</td><td class="l">{{ pair.old.exported|date:"Y-m-d H:i:s" }} by {{ pair.old.exported_by|default:"—" }}</td><td class="l">{{ pair.new.exported|date:"Y-m-d H:i:s" }} by {{ pair.new.exported_by|default:"—" }}</td></tr>
+    <tr><td class="l">Time in export <span class="muted">(with its source)</span></td>
+      <td class="l">{{ pair.old.calculated|date:"Y-m-d H:i:s"|default:"unknown" }} <span class="muted">({{ pair.old.calculated_source }})</span></td>
+      <td class="l">{{ pair.new.calculated|date:"Y-m-d H:i:s"|default:"unknown" }} <span class="muted">({{ pair.new.calculated_source }})</span></td></tr>
+    <tr class="{% if pair.old.log_calculated == pair.new.log_calculated %}diff{% endif %}"><td class="l">Calculated, from the calculation logs</td>
+      <td class="l">{{ pair.old.log_calculated|date:"Y-m-d H:i:s"|default:"not in logs" }}</td>
+      <td class="l">{{ pair.new.log_calculated|date:"Y-m-d H:i:s"|default:"not in logs" }}</td></tr>
+    <tr><td class="l">Within-run order <span class="muted">(1 = newest)</span></td><td class="l">{{ pair.old.calc_order|default:"—" }} of {{ pair.old.calc_order_of|default:"—" }}</td><td class="l">{{ pair.new.calc_order|default:"—" }} of {{ pair.new.calc_order_of|default:"—" }}</td></tr>
+    <tr><td class="l">Script's HTML report</td>
+      <td class="l">{% for e in old_exports %}{% if e.html_path %}<a href="{% url 'qa:export_html' e.pk %}">{{ e.constraint_set_name }}</a>{% endif %}{% empty %}—{% endfor %}</td>
+      <td class="l">{% for e in new_exports %}{% if e.html_path %}<a href="{% url 'qa:export_html' e.pk %}">{{ e.constraint_set_name }}</a>{% endif %}{% empty %}—{% endfor %}</td></tr>
+  </tbody>
+</table>
+<p class="muted small">“Dose last saved” is not always the calculation time: a plan copied or saved later shows the later time, and a recalculation not saved before export shows the earlier time. The calculation-log time and the algorithm builds below are better evidence of a recalculation.</p>
+
+<h2>Inputs to the calculation <span class="note">these should not change in a recalculation</span></h2>
+<table>
+  <thead><tr><th class="l">Item</th><th class="l">Reference</th><th class="l">New</th></tr></thead>
+  <tbody>{% for d in plan_inputs %}<tr class="{% if d.differs %}diff{% endif %}"><td class="l">{{ d.item }}</td><td class="l mono">{{ d.old }}</td><td class="l mono">{{ d.new }}</td></tr>{% endfor %}</tbody>
+</table>
+<h3>Calculation and version <span class="muted small">(expected to change after an upgrade)</span></h3>
+<table>
+  <thead><tr><th class="l">Item</th><th class="l">Reference</th><th class="l">New</th></tr></thead>
+  <tbody>{% for d in calc_inputs %}<tr class="{% if d.differs %}diff{% endif %}"><td class="l">{{ d.item }}</td><td class="l mono">{{ d.old }}</td><td class="l mono">{{ d.new }}</td></tr>{% endfor %}</tbody>
+</table>
+
+{# ------------------------------------------------------------------ #}
+<h2>Dose grid comparison</h2>
+{% if not pair.comparable %}
+  <div class="warn">Dose grids not compared: <ul class="reasons">{% for r in pair.not_comparable_reasons %}<li>{{ r|refword }}</li>{% endfor %}</ul>
+  Grids can only be compared point by point on the same image, structure set, spacing and body structure.</div>
+{% elif dr.points %}
+<div class="cards">
+  <div class="card"><div class="k">Largest difference</div><div class="v">{{ dr.max_signed_pct|pct }}</div><div class="s">{{ dr.max_signed_diff_cgy|cgy }} at that point; largest in cGy anywhere {{ dr.largest_cgy_signed|cgy }}</div></div>
+  <div class="card"><div class="k">Mean difference</div><div class="v">{{ dr.mean_pct|pct:3 }}</div><div class="s">{{ dr.mean_diff_cgy|cgy:3 }}; mean absolute {{ dr.mean_abs_pct|apct:3 }} / {{ dr.mean_abs_diff_cgy|acgy:3 }}</div></div>
+  <div class="card"><div class="k">Within {{ s.dose_tolerance_percent }} %</div><div class="v">{{ dr.percent_within|apct }}</div><div class="s">{{ dr.points_outside }} of {{ dr.points }} points outside</div></div>
+  <div class="card"><div class="k">Identical points</div><div class="v">{{ dr.points_identical }}</div><div class="s">of {{ dr.points_both }} in both files (equal to 0.01 cGy)</div></div>
+  <div class="card"><div class="k">Maximum dose</div><div class="v">{{ dr.max_dose_change_pct|pct:3 }}</div><div class="s">{{ dr.old_max_cgy|acgy }} → {{ dr.new_max_cgy|acgy }}</div></div>
+</div>
+<p class="muted small">Points in reference file only: {{ dr.points_old_only }} (new below its threshold {{ dr.new_threshold_cgy|acgy }});
+  in new file only: {{ dr.points_new_only }} (reference below its threshold {{ dr.old_threshold_cgy|acgy }}). Such a point agrees when its dose is no more than the other file's threshold plus the tolerance.
+  Differences of 0.01 cGy or less are the rounding of the export and count as agreement.</p>
+
+<h3>By dose level <span class="muted small">(percent of the reference maximum: high ≥ {{ s.high_dose_percent }} %, low &lt; {{ s.low_dose_percent }} %)</span></h3>
+<table>
+  <thead><tr><th class="l">Dose level</th><th>Points</th><th>Largest difference</th><th>Largest (cGy)</th><th>Mean difference</th><th>Mean (cGy)</th><th>Within tolerance</th><th>Outside</th></tr></thead>
+  <tbody>
+  {% for name, b in dr.bands.items %}
+    <tr class="{% if b.points_outside %}bad{% endif %}"><td class="l">{{ name|capfirst }}</td><td>{{ b.points }}</td>
+      <td>{{ b.max_signed_pct|pct }}</td><td>{{ b.max_signed_diff_cgy|cgy }}</td><td>{{ b.mean_pct|pct:3 }}</td><td>{{ b.mean_diff_cgy|cgy:3 }}</td>
+      <td>{% if b.points %}{{ b.percent_within|apct }}{% else %}—{% endif %}</td><td>{{ b.points_outside|default_if_none:"—" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div class="grid2">
+  <div><h3>Histogram of differences (%)</h3>{% svg_histogram dr.histogram s.dose_tolerance_percent "%" %}</div>
+  <div><h3>Histogram of differences (cGy)</h3>{% svg_histogram dr.histogram_cgy 0 "cGy" %}</div>
+  <div><h3>Difference against dose (%)</h3>{% svg_scatter dr.scatter s.dose_tolerance_percent mode_label 1 "%" %}</div>
+  <div><h3>Difference against dose (cGy)</h3>{% svg_scatter dr.scatter s.dose_tolerance_percent mode_label 3 "cGy" %}</div>
+</div>
+
+<h3>Difference maps through the worst point ({{ dr.planes_through.x }}, {{ dr.planes_through.y }}, {{ dr.planes_through.z }} mm)</h3>
+<p class="muted small">Red: new higher; blue: new lower; grey: below threshold in both. Outlined cells are outside tolerance; the circle marks the worst point. Hover a cell for its value.</p>
+<div class="grid3">{% for name, pl, marker in planes %}<div><b>{{ name|capfirst }}</b> <span class="muted">({{ pl.fixed_axis }} = {{ pl.fixed_mm }} mm), %</span><br>{% svg_plane pl s.dose_tolerance_percent marker "pct" "%" %}</div>{% endfor %}</div>
+<div class="grid3">{% for name, pl, marker in planes %}<div><b>{{ name|capfirst }}</b> <span class="muted">cGy</span><br>{% svg_plane pl s.dose_tolerance_percent marker "cgy" "cGy" %}</div>{% endfor %}</div>
+
+{% with f=dr.fields %}{% if f.exported %}
+<h3>Per-field dose</h3>
+<p class="small">Field-sum check (largest difference between the sum of field doses and the plan dose, % of max):
+  reference {{ f.old_field_sum_check_pct|num:4 }} %, new {{ f.new_field_sum_check_pct|num:4 }} %.</p>
+{% if f.skipped_reason %}<div class="warn">{{ f.skipped_reason|capfirst }}.</div>{% endif %}
+<table>
+  <thead><tr><th class="l">Field</th><th class="l">Energy</th><th>Reference MU</th><th>New MU</th><th>Reference max (cGy)</th><th>New max (cGy)</th><th>Points</th><th>Largest difference</th><th>Largest (cGy)</th><th>Mean</th><th>Within tolerance</th><th class="l">Result</th></tr></thead>
+  <tbody>{% for r in f.rows %}
+    <tr class="{% if r.passes is False %}bad{% elif r.old_mu != r.new_mu %}diff{% endif %}"><td class="l">{{ r.field }}</td><td class="l">{{ r.energy }}</td><td>{{ r.old_mu|num }}</td><td>{{ r.new_mu|num }}</td>
+      <td>{{ r.old_max_cgy|num }}</td><td>{{ r.new_max_cgy|num }}</td><td>{{ r.points|default:"—" }}</td>
+      <td>{{ r.max_signed_pct|pct }}</td><td>{{ r.max_signed_diff_cgy|cgy }}</td><td>{{ r.mean_pct|pct:3 }}</td><td>{% if r.points %}{{ r.percent_within|apct }}{% else %}—{% endif %}</td>
+      <td class="l">{% if r.note %}{{ r.note|refword }}{% elif r.passes %}within tolerance{% elif r.passes is False %}{{ r.points_outside }} outside{% else %}not compared{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}{% endwith %}
+
+<h3>Points outside tolerance <span class="muted small">({{ dr.points_outside }}{% if dr.outside_points_truncated %}; the first {{ dr.outside_points|length }} are listed{% endif %})</span></h3>
+{% if dr.outside_points %}
+<p class="muted small">“Shift” is how far the dose would have to move, at the reference dose's local gradient, to explain the difference. On a {{ pair.old.dose_export.spacing_mm }} mm grid this is approximate: these points need review, and a 1 mm pass or fail cannot be decided from this grid.</p>
+<table>
+  <thead><tr><th>x (mm)</th><th>y (mm)</th><th>z (mm)</th><th>Reference (cGy)</th><th>New (cGy)</th><th>Difference (cGy)</th><th>Difference (%)</th><th class="l">Dose level</th><th class="l">In file</th><th>Gradient (cGy/mm)</th><th>Shift (mm)</th><th class="l">Follow-up</th></tr></thead>
+  <tbody>{% for p in dr.outside_points %}{% if show_all_outside or forloop.counter <= 200 %}
+    <tr class="bad"><td>{{ p.x }}</td><td>{{ p.y }}</td><td>{{ p.z }}</td><td>{{ p.old|num }}</td><td>{{ p.new|num }}</td><td>{{ p.diff_cgy|cgy:3 }}</td><td>{{ p.pct|pct:3 }}</td><td class="l">{{ p.band }}</td><td class="l">{{ p.side|refword }}</td><td>{{ p.gradient_cgy_per_mm|num:3 }}</td><td>{% if p.gradient_cgy_per_mm == 0 %}<span class="muted">flat dose: no shift explains it</span>{% else %}{{ p.shift_mm|num:2 }}{% endif %}</td><td class="l">needs review</td></tr>
+  {% endif %}{% endfor %}</tbody>
+</table>
+{% if dr.outside_points|length > 200 and not show_all_outside %}<p class="noprint"><a href="?all=1">Show all {{ dr.outside_points|length }} listed points</a></p>{% endif %}
+{% else %}<p>None.</p>{% endif %}
+
+<h3>Largest differences <span class="muted small">(the {{ dr.worst_points|length }} points with the largest percentage difference, whether or not within tolerance)</span></h3>
+<table>
+  <thead><tr><th>x (mm)</th><th>y (mm)</th><th>z (mm)</th><th>Reference (cGy)</th><th>New (cGy)</th><th>Difference (cGy)</th><th>Difference (%)</th><th class="l">Dose level</th><th class="l">In file</th><th>Shift (mm)</th></tr></thead>
+  <tbody>{% for p in dr.worst_points %}<tr class="{% if not p.within %}bad{% endif %}"><td>{{ p.x }}</td><td>{{ p.y }}</td><td>{{ p.z }}</td><td>{{ p.old|num }}</td><td>{{ p.new|num }}</td><td>{{ p.diff_cgy|cgy:3 }}</td><td>{{ p.pct|pct:3 }}</td><td class="l">{{ p.band }}</td><td class="l">{{ p.side|refword }}</td><td>{{ p.shift_mm|num:2 }}</td></tr>{% endfor %}</tbody>
+</table>
+{% else %}<p class="muted">No dose points to compare.</p>{% endif %}
+
+{# ------------------------------------------------------------------ #}
+<h2>Constraint sets</h2>
+{% if pair.constraint_summary %}<p>Constraints are compared in their own section:
+  <a href="{% url 'qa:constraint_pair' pair.pk %}">constraint comparison for this pair</a>
+  (<span class="badge {{ pair.constraint_status }}">{{ pair.STATUS_LABELS|get:pair.constraint_status }}</span>).</p>
+{% else %}<p class="muted">No constraint set in {% if pair.old.constraint_export %}the new{% elif pair.new.constraint_export %}the reference{% else %}either{% endif %} export.</p>{% endif %}
+
+<h2>CT numbers and density</h2>
+{% if pair.ct_result %}<p>CT numbers are compared in their own section:
+  <a href="{% url 'qa:ct_pair' pair.pk %}">CT comparison for this pair</a>
+  (<span class="badge {{ pair.ct_status }}">{{ pair.STATUS_LABELS|get:pair.ct_status }}</span>).</p>
+{% else %}<p class="muted">No CT grid in one or both exports (CT grids are exported for prostate and head &amp; neck plans only).</p>{% endif %}
+{% endblock %}

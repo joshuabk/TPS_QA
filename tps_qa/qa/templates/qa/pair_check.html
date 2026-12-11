@@ -1,0 +1,76 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}Hand check: {{ pair.new.group }} / {{ pair.new.plan }}{% endblock %}
+{% block content %}
+<h1>Hand-check sheet: {{ pair.new.group }}, {{ pair.old.plan }} → {{ pair.new.plan }}</h1>
+<p><span class="badge {{ pair.status }}">{{ pair.get_status_display }}</span>
+  <span class="muted">Compared {{ pair.compared_at|date:"Y-m-d H:i:s" }}; app version {{ trace.app_version|default:app_version }}.</span>
+  <span class="noprint"><a href="{% url 'qa:pair' pair.pk %}">Back to the pair</a> · <button class="light" onclick="window.print()">Print</button>
+  {% if pair.comparable %} · <a href="{% url 'qa:pair_points_csv' pair.pk %}">Download every point (CSV)</a>{% endif %}</span></p>
+<p>This sheet lets you prove the chain from Eclipse to the result: (1) the export files are the ones named here and have not changed,
+(2) the dose the script exported at a point is the dose Eclipse shows at that point, and (3) the app's arithmetic on those two numbers is right.</p>
+
+<h2>1. Files used <span class="note">a fingerprint (SHA-256) changes if a single character of a file changes</span></h2>
+{% if trace.files %}
+<table><thead><tr><th class="l"></th><th class="l">Data file</th><th>Size (bytes)</th><th class="l">Fingerprint (SHA-256)</th><th class="l">Since import</th></tr></thead><tbody>
+{% for which, f in trace.files.items %}
+<tr class="{% if f.unchanged_since_import is False or f.error %}bad{% endif %}"><td class="l">{{ which|capfirst|refword }}</td>
+  <td class="l mono small">{{ f.file }}<br><span class="muted">{{ f.folder }}</span><br>identified by {{ f.json_file }}</td>
+  <td>{{ f.bytes }}</td><td class="l mono small" style="word-break:break-all">{% if f.error %}{{ f.error }}{% else %}{{ f.sha256 }}{% endif %}<br><span class="muted">JSON: {{ f.json_sha256 }}</span></td>
+  <td class="l">{% if f.error %}cannot read{% elif f.unchanged_since_import and f.json_unchanged_since_import %}unchanged{% else %}CHANGED{% endif %}</td></tr>
+{% endfor %}</tbody></table>
+<p class="muted small">To check a fingerprint yourself, in Command Prompt: <span class="mono">certutil -hashfile "file name" SHA256</span>. The export script is {{ pair.new.script }} (new) and {{ pair.old.script }} (reference); Eclipse {{ pair.old.eclipse_version }} (reference) and {{ pair.new.eclipse_version }} (new).</p>
+{% else %}<p class="muted">No dose comparison was made for this pair{% if pair.not_comparable_reasons %}: {{ pair.not_comparable_reasons|join:"; "|refword }}{% endif %}.</p>{% endif %}
+
+{% if rows %}
+<h2>2. Hand-check points <span class="note">{{ rows|length }} points, chosen the same way every time</span></h2>
+<p class="small">For each point: open the CSV file in Notepad or Excel and go to the line number shown (line 1 is the column names) to see the exported dose.
+In Eclipse, read the dose of the plan at the same position with the point-dose tool, and write it in the “Eclipse” box.
+Coordinates are DICOM patient coordinates in mm, as the script exports them.
+{% if trace.old_user_origin %}The image's user origin is at DICOM ({{ trace.old_user_origin|join:", " }}) mm; if Eclipse shows positions relative to the user origin, subtract it (Eclipse may also show an axis with the opposite sign, depending on patient orientation).{% endif %}
+An Eclipse reading can differ slightly from the export, because Eclipse shows fewer decimals and may interpolate between dose voxels differently.</p>
+
+<form method="post">{% csrf_token %}
+{% for r in rows %}{% with p=r.p %}
+<div style="border:1px solid #d9dee5;border-radius:6px;padding:10px 14px;margin:10px 0;page-break-inside:avoid">
+  <b>Point {{ forloop.counter }}: x = {{ p.x }}, y = {{ p.y }}, z = {{ p.z }} mm</b> <span class="muted">({{ p.why|refword }})</span>
+  <table style="margin-top:6px"><thead><tr><th class="l"></th><th class="l">Plan</th><th>Line in CSV</th><th class="l">That line, as written in the file</th><th>Exported dose (cGy)</th><th class="l">Eclipse reading (cGy)</th></tr></thead><tbody>
+    <tr><td class="l">Reference</td><td class="l">{{ pair.old.plan }}</td><td>{{ p.old_line|default:"—" }}</td><td class="l mono small" style="word-break:break-all">{{ p.old_text|default:"not in file (below threshold)"|truncatechars:90 }}</td><td>{{ p.old|floatformat:2 }}</td>
+      <td class="l"><input class="noprint" type="text" name="old_{{ r.i }}" size="8">{% if r.old_check %} <b>{{ r.old_check.eclipse_cgy|floatformat:2 }}</b> <span class="small">({{ r.old_check.difference_cgy|cgy }}, {{ r.old_check.difference_percent|pct }} vs export; {{ r.old_check.checked_by }}, {{ r.old_check.checked_at|date:"Y-m-d H:i" }})</span>{% else %}<span class="muted small"> ________</span>{% endif %}</td></tr>
+    <tr><td class="l">New</td><td class="l">{{ pair.new.plan }}</td><td>{{ p.new_line|default:"—" }}</td><td class="l mono small" style="word-break:break-all">{{ p.new_text|default:"not in file (below threshold)"|truncatechars:90 }}</td><td>{{ p.new|floatformat:2 }}</td>
+      <td class="l"><input class="noprint" type="text" name="new_{{ r.i }}" size="8">{% if r.new_check %} <b>{{ r.new_check.eclipse_cgy|floatformat:2 }}</b> <span class="small">({{ r.new_check.difference_cgy|cgy }}, {{ r.new_check.difference_percent|pct }} vs export; {{ r.new_check.checked_by }}, {{ r.new_check.checked_at|date:"Y-m-d H:i" }})</span>{% else %}<span class="muted small"> ________</span>{% endif %}</td></tr>
+  </tbody></table>
+  <div style="margin-top:6px">Difference: <span class="mono">new − reference = {{ p.formula_cgy }}</span><br>
+  {% if p.formula_pct %}Percent of {% if local %}the local (reference) dose{% else %}the reference maximum{% endif %}: <span class="mono">{{ p.formula_pct }}</span><br>
+  Result: <b>{{ p.verdict }}</b>.
+  <span class="muted small">Independent re-calculation from the raw file lines: {% if p.agrees_with_main %}agrees with the main calculation{% else %}DOES NOT AGREE with the main calculation{% endif %}.</span>{% endif %}</div>
+</div>
+{% endwith %}{% endfor %}
+<p class="noprint form">Your name <input type="text" name="checked_by" size="30"> &nbsp; Note <input type="text" name="note" size="50">
+  <button type="submit">Save Eclipse readings</button></p>
+</form>
+
+<h2>3. How the whole comparison is calculated</h2>
+<ol>
+  <li>Both CSV files are read; every point is identified by its x, y, z. A point in both files is compared directly.</li>
+  <li>Difference in cGy = new dose − reference dose. Difference in percent = difference ÷ {% if local %}reference dose at that point{% else %}reference maximum dose ({{ dr.old_max_cgy|floatformat:2 }} cGy){% endif %} × 100.</li>
+  <li>A point is within tolerance when the percent difference is no more than {{ s.dose_tolerance_percent }} %, or the difference is no more than 0.01 cGy (the export writes doses to two decimals).</li>
+  <li>A point written in only one file was below the other file's threshold (reference {{ dr.old_threshold_cgy|floatformat:2 }} cGy, new {{ dr.new_threshold_cgy|floatformat:2 }} cGy). It agrees when its dose is no more than that threshold plus the tolerance.</li>
+  <li>The pair passes when {% if s.pass_rule == "all" %}every point is within tolerance{% else %}at least {{ s.pass_fraction_percent }} % of points are within tolerance{% endif %}. This pair: {{ dr.points }} points, {{ dr.points_outside }} outside, largest {{ dr.max_signed_pct|pct:3 }} ({{ dr.max_signed_diff_cgy|cgy }}).</li>
+</ol>
+<p class="small">“Download every point (CSV)” gives all {{ dr.points }} points with reference dose, new dose, difference in cGy and percent, so the whole table can be re-calculated in Excel. The hand-check points above were also re-calculated by a second, separate piece of code that reads the raw text lines: {{ trace.independent_check.agree }} of {{ trace.independent_check.points }} agree with the main calculation.</p>
+{% endif %}
+
+{% if history %}
+<h2>Eclipse readings recorded</h2>
+<table><thead><tr><th class="l">When</th><th class="l">By</th><th class="l">Plan</th><th>x</th><th>y</th><th>z</th><th>Export (cGy)</th><th>Eclipse (cGy)</th><th>Difference</th><th>Percent</th><th class="l">Note</th></tr></thead><tbody>
+{% for h in history %}<tr><td class="l">{{ h.checked_at|date:"Y-m-d H:i" }}</td><td class="l">{{ h.checked_by }}</td><td class="l">{{ h.get_which_display }}: {{ h.plan }}</td><td>{{ h.x_mm }}</td><td>{{ h.y_mm }}</td><td>{{ h.z_mm }}</td><td>{{ h.exported_cgy|floatformat:2 }}</td><td>{{ h.eclipse_cgy|floatformat:2 }}</td><td>{{ h.difference_cgy|cgy }}</td><td>{{ h.difference_percent|pct }}</td><td class="l">{{ h.note }}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+
+<h2>Checked by</h2>
+<table style="margin-top:8px"><tbody><tr><td class="l" style="width:14%;border:0">Name</td><td style="border-bottom:1px solid #1a2332;height:30px"></td><td class="l" style="width:10%;border:0">Signature</td><td style="border-bottom:1px solid #1a2332"></td><td class="l" style="width:8%;border:0">Date</td><td style="width:16%;border-bottom:1px solid #1a2332"></td></tr></tbody></table>
+
+{% if audit %}<h2 class="noprint">History of this pair</h2>
+<table class="noprint"><tbody>{% for e in audit %}<tr><td class="l nowrap">{{ e.at|date:"Y-m-d H:i:s" }}</td><td class="l">{{ e.user }}</td><td class="l">{{ e.summary|refword }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% endblock %}

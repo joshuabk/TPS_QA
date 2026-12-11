@@ -1,0 +1,56 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}CT numbers — TPS QA{% endblock %}
+{% block content %}
+<h1>CT number and density comparisons</h1>
+<p class="muted">One row per pair of plans that both have a CT grid (the script exports CT grids for prostate and head &amp; neck plans).
+  <b>Pass</b> when every CT number is identical and the density inputs are the same, <b>Review</b> when the imaging device, an assigned CT number or the typed density table differs,
+  <b>Fail</b> when any CT number differs, <b>Not comparable</b> when the two plans are on different images.</p>
+<div class="warn">The export script does not read electron density from Eclipse{% if not any_density %}, and no CT-to-density table is typed into the script, so no density values are in these exports{% endif %}.
+  What is checked here: the CT numbers on the same image, the imaging device (which selects the CT calibration curve in Eclipse), and the CT numbers assigned to structures.
+  If those three are unchanged, the density Eclipse uses is unchanged unless the calibration curve itself was edited. The curve itself still needs a look in Eclipse (or in the dose results, which would shift if it changed).</div>
+
+<div class="cards">
+  {% for label, status, n in counts %}
+  <div class="card"><div class="k">{{ label }}</div><div class="v"><span class="badge {{ status }}">{{ n }}</span></div></div>
+  {% endfor %}
+</div>
+<p class="noprint"><button class="light" onclick="window.print()">Print</button>
+  {% if show_hidden %}<a href="?">Hide hidden pairs</a>{% else %}<a href="?hidden=1">Show hidden pairs</a>{% endif %}</p>
+
+<h2>Reference plan compared with new plan</h2>
+<table>
+  <thead><tr><th class="l">Reference</th><th class="l">New</th><th class="l">Image</th><th class="l">Imaging device</th><th class="l">Status</th>
+    <th>Points compared</th><th>CT numbers that differ</th><th>Largest difference (HU)</th><th>Assigned CT numbers that differ</th><th class="l noprint"></th></tr></thead>
+  <tbody>
+  {% for group, pairs in groups.items %}
+    <tr class="grouprow"><td colspan="10">{{ group }}</td></tr>
+    {% for p in pairs %}{% with c=p.ct_result %}
+    <tr class="{% if p.ct_status == 'fail' %}bad{% elif p.ct_status == 'review' %}diff{% endif %}">
+      <td class="l"><a href="{% url 'qa:ct_pair' p.pk %}">{{ p.old.plan }}</a></td><td class="l">{{ p.new.plan }}</td>
+      <td class="l">{{ p.new.image_id }}{% if p.old.image_id != p.new.image_id %}<br><span class="muted small">reference: {{ p.old.image_id }}</span>{% endif %}</td>
+      <td class="l">{{ p.new.imaging_device|default:"—" }}{% if p.old.imaging_device != p.new.imaging_device %}<br><span class="muted small">reference: {{ p.old.imaging_device|default:"—" }}</span>{% endif %}</td>
+      <td class="l"><span class="badge {{ p.ct_status }}">{{ p.STATUS_LABELS|get:p.ct_status }}</span>
+        {% if p.ct_reasons %}<ul class="reasons small">{% for r in p.ct_reasons|slice:":3" %}<li>{{ r|refword }}</li>{% endfor %}</ul>{% endif %}</td>
+      <td>{{ c.points_both|default:"—" }}</td><td>{{ c.points_differ|default_if_none:"—" }}</td><td>{{ c.max_abs_hu_diff|num:1 }}</td>
+      <td>{% for d in p.ct_inputs %}{% if d.differs and "Assigned" in d.item %}{{ d.item|cut:"Assigned CT number: " }}{% if not forloop.last %} {% endif %}{% endif %}{% empty %}{% endfor %}</td>
+      <td class="l noprint"><a href="{% url 'qa:ct_pair' p.pk %}">details</a>{% if p.hidden %}<br><span class="muted">hidden</span>{% endif %}</td>
+    </tr>{% endwith %}{% endfor %}
+  {% empty %}
+    <tr><td class="l" colspan="10">No pair has a CT grid on both sides yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Every plan with a CT grid <span class="note">paired or not</span></h2>
+<table>
+  <thead><tr><th class="l">Group (course)</th><th class="l">Plan</th><th class="l">Exported</th><th class="l">Image</th><th class="l">Imaging device</th><th>Spacing (mm)</th><th>Points</th><th class="l">In a pair</th><th class="l noprint"></th></tr></thead>
+  <tbody>{% for x in plans %}
+    <tr><td class="l">{{ x.pe.group }}</td><td class="l"><a href="{% url 'qa:ct_plan' x.pe.pk %}">{{ x.pe.plan }}</a></td>
+      <td class="l">{{ x.pe.exported|date:"Y-m-d H:i" }}</td><td class="l">{{ x.pe.image_id }}</td><td class="l">{{ x.pe.imaging_device|default:"—" }}</td>
+      <td>{{ x.export.spacing_mm|num }}</td><td>{{ x.export.points|default:"—" }}</td>
+      <td class="l">{% if x.paired %}yes{% else %}<span class="muted">no</span>{% endif %}</td>
+      <td class="l noprint"><a href="{% url 'qa:ct_plan' x.pe.pk %}">CT grid</a></td></tr>
+  {% empty %}<tr><td class="l" colspan="9">No imported plan has a CT grid.</td></tr>{% endfor %}</tbody>
+</table>
+{% endblock %}

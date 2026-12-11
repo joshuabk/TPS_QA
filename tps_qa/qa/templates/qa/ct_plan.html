@@ -1,0 +1,28 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}CT grid: {{ pe.group }} / {{ pe.plan }} — TPS QA{% endblock %}
+{% block content %}
+<h1>{{ pe.group }}: {{ pe.plan }}</h1>
+<p class="muted small">CT grid of one plan, as the export script wrote it &middot; <a href="{% url 'qa:ct' %}">all CT comparisons</a></p>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+<div class="cards">
+  <div class="card"><div class="k">Image</div><div class="v" style="font-size:16px">{{ pe.image_id }}</div><div class="s">imaging device {{ pe.imaging_device|default:"—" }}</div></div>
+  <div class="card"><div class="k">Points</div><div class="v">{{ stats.points|default:export.points }}</div><div class="s">{{ export.spacing_mm|num }} mm spacing</div></div>
+  {% if stats %}<div class="card"><div class="k">CT numbers</div><div class="v" style="font-size:16px">{{ stats.min|num:1 }} to {{ stats.max|num:1 }} HU</div><div class="s">mean {{ stats.mean|num:2 }} HU</div></div>{% endif %}
+  <div class="card"><div class="k">Electron density</div><div class="v" style="font-size:16px">{{ grid.densitySource|default:"not exported" }}</div></div>
+</div>
+<p>Exported {{ pe.exported|date:"Y-m-d H:i:s" }}.
+{% if pairs %}Compared in: {% for p in pairs %}<a href="{% url 'qa:ct_pair' p.pk %}">{{ p.old.plan }} → {{ p.new.plan }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.{% else %}<span class="muted">This plan is not in any pair.</span>{% endif %}</p>
+
+<h2>Assigned CT numbers</h2>
+{% if assigned %}<table><thead><tr><th class="l">Structure</th><th>Assigned CT number (HU)</th></tr></thead><tbody>{% for a in assigned %}<tr><td class="l">{{ a.structure }}</td><td>{{ a.hu }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted">None.</p>{% endif %}
+
+{% if grid.ctToDensityTable %}<h2>Typed CT-to-density table</h2>
+<table><thead><tr><th>CT number (HU)</th><th>Relative electron density</th></tr></thead><tbody>{% for r in grid.ctToDensityTable %}<tr><td>{{ r.0 }}</td><td>{{ r.1 }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+
+<h2>Sample of the grid <span class="note">about 40 points spread through the file</span></h2>
+<table><thead><tr><th>x (mm)</th><th>y (mm)</th><th>z (mm)</th><th>CT number (HU)</th>{% if has_density %}<th>Relative electron density</th>{% endif %}</tr></thead>
+  <tbody>{% for r in preview %}<tr><td>{{ r.x_mm }}</td><td>{{ r.y_mm }}</td><td>{{ r.z_mm }}</td><td>{{ r.CT_HU }}</td>{% if has_density %}<td>{{ r.RelElectronDensity }}</td>{% endif %}</tr>{% endfor %}</tbody></table>
+<p class="muted small mono" style="word-break:break-all">Source file: {{ export.csv_path }}</p>
+{% endblock %}
