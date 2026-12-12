@@ -132,3 +132,114 @@ def plane_map(plane, tol, marker=None, key="pct", unit="%"):
     out.append(f'<text x="{ml}" y="{h - 5}" fill="{MUTED}">{plane["v_axis"]}: {vs[0]:g} to {vs[-1]:g} mm (up); '
                f'colour ±{_nice(lim)} {unit}</text>')
     return _frame(w, h, "".join(out), f"Difference map, {plane['fixed_axis']} = {plane['fixed_mm']:g} mm")
+
+
+def fixed_histogram(hist, title="Distribution of local dose differences"):
+    """Histogram with the same bins for every plan: hist = {"tol", "span", "counts"} (bins in tolerances)."""
+    counts = (hist or {}).get("counts") or []
+    total = sum(counts)
+    if not total:
+        return "<p class='muted'>No points. Press “Compare all again” on the Dose grids page if this import was compared with an older app version.</p>"
+    tol, span = hist["tol"], hist["span"]
+    w, h, ml, mr, mt, mb = 560, 230, 56, 12, 16, 44
+    pw, ph = w - ml - mr, h - mt - mb
+    n = len(counts)
+    top = max(counts)
+    sx = lambda v: ml + (v + span) / (2 * span) * pw       # noqa: E731  (v in tolerances)
+    out = []
+    for i in range(5):
+        y = mt + ph - i * ph / 4
+        out.append(f'<line x1="{ml}" x2="{w - mr}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}"/>')
+        out.append(f'<text x="{ml - 6}" y="{y + 4:.1f}" text-anchor="end" fill="{MUTED}">{100.0 * top * i / 4 / total:.3g} %</text>')
+    bw = 2 * span / n
+    for i, c in enumerate(counts):
+        if not c:
+            continue
+        a, b = -span + i * bw, -span + (i + 1) * bw
+        inside = abs((a + b) / 2) < 1
+        bh = max(c / top * ph, 1.5)
+        ends = (" or beyond" if i in (0, n - 1) else "")
+        out.append(f'<rect x="{sx(a) + 1:.1f}" y="{mt + ph - bh:.1f}" width="{sx(b) - sx(a) - 2:.1f}" height="{bh:.1f}" '
+                   f'fill="{OK if inside else BAD}"><title>{_nice(a * tol)} to {_nice(b * tol)} %{ends}: {c} points '
+                   f'({100.0 * c / total:.3g} %)</title></rect>')
+    for v in (-1, 1):
+        out.append(f'<line x1="{sx(v):.1f}" x2="{sx(v):.1f}" y1="{mt - 4}" y2="{mt + ph}" stroke="{BAD}" stroke-dasharray="4 3"/>')
+        out.append(f'<text x="{sx(v):.1f}" y="{mt - 6}" text-anchor="middle" fill="{BAD}">{v * tol:+g} %</text>')
+    for v in (-3, -2, -1, 0, 1, 2, 3):
+        lab = f"{v * tol:g}" if abs(v) < 3 else ("≤ " if v < 0 else "≥ ") + f"{v * tol:g}"
+        out.append(f'<text x="{sx(v):.1f}" y="{h - mb + 16}" text-anchor="middle" fill="{MUTED}">{lab}</text>')
+    out.append(f'<text x="{ml + pw / 2}" y="{h - 8}" text-anchor="middle" fill="{INK}">'
+               f'new − reference, % of local dose ({total:,} points)</text>')
+    out.append(f'<line x1="{ml}" x2="{w - mr}" y1="{mt + ph}" y2="{mt + ph}" stroke="{INK}"/>')
+    return _frame(w, h, "".join(out), title)
+
+
+def profile(prof, axis, tol, title="Reference and new dose along a line through the worst point"):
+    """Reference and new dose overlaid along one axis, with the percentage difference underneath."""
+    pos = (prof or {}).get("pos") or []
+    if len(pos) < 2:
+        return "<p class='muted'>No profile.</p>"
+    old, new, pct, within = prof["old"], prof["new"], prof["pct"], prof["within"]
+    w, ml, mr, mt = 560, 56, 14, 22
+    h1, gap, h2, mb = 190, 26, 90, 40
+    h = mt + h1 + gap + h2 + mb
+    pw = w - ml - mr
+    lo, hi = pos[0], pos[-1]
+    sx = lambda v: ml + (v - lo) / ((hi - lo) or 1) * pw     # noqa: E731
+    dmax = max([v for v in old + new if v is not None] or [1]) or 1
+    sy = lambda v: mt + h1 - v / dmax * h1                    # noqa: E731
+    finite = [abs(p) for p in pct if p is not None and abs(p) < 1e8]
+    pmax = max(max(finite or [0]), tol * 1.5)
+    y0 = mt + h1 + gap + h2 / 2
+    sp = lambda v: y0 - max(min(v, pmax), -pmax) / pmax * h2 / 2    # noqa: E731
+    out = []
+    for i in range(5):
+        y = mt + h1 - i * h1 / 4
+        out.append(f'<line x1="{ml}" x2="{w - mr}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}"/>')
+        out.append(f'<text x="{ml - 6}" y="{y + 4:.1f}" text-anchor="end" fill="{MUTED}">{_nice(dmax * i / 4)}</text>')
+    xw = sx(prof.get("at_mm", lo))
+    out.append(f'<line x1="{xw:.1f}" x2="{xw:.1f}" y1="{mt}" y2="{mt + h1 + gap + h2}" stroke="{BAD}" stroke-dasharray="2 3"/>')
+    out.append(f'<text x="{xw:.1f}" y="{mt - 8}" text-anchor="middle" fill="{BAD}">worst point</text>')
+
+    def path(vals):
+        segs, cur = [], []
+        for x, v in zip(pos, vals):
+            if v is None:
+                if cur:
+                    segs.append(cur)
+                cur = []
+            else:
+                cur.append(f"{sx(x):.1f},{sy(v):.1f}")
+        if cur:
+            segs.append(cur)
+        return " ".join("M" + " L".join(c) for c in segs if c)
+    out.append(f'<path d="{path(old)}" fill="none" stroke="{INK}" stroke-width="3" opacity="0.35"/>')
+    out.append(f'<path d="{path(new)}" fill="none" stroke="{OK}" stroke-width="1.3"/>')
+    if len(pos) <= 150:
+        for x, v in zip(pos, new):
+            if v is not None:
+                out.append(f'<circle cx="{sx(x):.1f}" cy="{sy(v):.1f}" r="1.8" fill="{OK}"/>')
+    out.append(f'<line x1="{ml + 6}" x2="{ml + 30}" y1="{mt + 8}" y2="{mt + 8}" stroke="{INK}" stroke-width="3" opacity="0.35"/>'
+               f'<text x="{ml + 34}" y="{mt + 12}" fill="{INK}">reference</text>'
+               f'<line x1="{ml + 96}" x2="{ml + 120}" y1="{mt + 8}" y2="{mt + 8}" stroke="{OK}" stroke-width="1.3"/>'
+               f'<circle cx="{ml + 108}" cy="{mt + 8}" r="1.8" fill="{OK}"/>'
+               f'<text x="{ml + 124}" y="{mt + 12}" fill="{INK}">new</text>')
+    out.append(f'<text x="12" y="{mt + h1 / 2}" transform="rotate(-90 12 {mt + h1 / 2})" text-anchor="middle" fill="{INK}">dose (cGy)</text>')
+    # difference panel
+    for v in (-tol, tol):
+        out.append(f'<line x1="{ml}" x2="{w - mr}" y1="{sp(v):.1f}" y2="{sp(v):.1f}" stroke="{BAD}" stroke-dasharray="4 3"/>')
+        out.append(f'<text x="{ml - 6}" y="{sp(v) + 4:.1f}" text-anchor="end" fill="{MUTED}">{v:+g}</text>')
+    out.append(f'<line x1="{ml}" x2="{w - mr}" y1="{y0:.1f}" y2="{y0:.1f}" stroke="{MUTED}"/>')
+    for x, p, ok in zip(pos, pct, within):
+        if p is None:
+            continue
+        beyond = abs(p) > pmax
+        out.append(f'<circle cx="{sx(x):.1f}" cy="{sp(p):.1f}" r="{2.6 if not ok else 1.8}" fill="{OK if ok else BAD}">'
+                   f'<title>{axis} = {x:g} mm: {"beyond the scale" if beyond and abs(p) >= 1e8 else f"{p:+.3g} %"}</title></circle>')
+    out.append(f'<text x="12" y="{y0}" transform="rotate(-90 12 {y0})" text-anchor="middle" fill="{INK}">difference (%)</text>')
+    for i in range(5):
+        v = lo + (hi - lo) * i / 4
+        out.append(f'<text x="{sx(v):.1f}" y="{h - mb + 16}" text-anchor="middle" fill="{MUTED}">{_nice(v)}</text>')
+    out.append(f'<text x="{ml + pw / 2}" y="{h - 8}" text-anchor="middle" fill="{INK}">{escape(axis)} (mm), with {escape(prof.get("fixed", ""))}</text>')
+    out.append(f'<line x1="{ml}" x2="{w - mr}" y1="{mt + h1}" y2="{mt + h1}" stroke="{INK}"/>')
+    return _frame(w, h, "".join(out), title)

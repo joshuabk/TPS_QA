@@ -1,0 +1,16 @@
+{% extends "qa/base.html" %}
+{% block title %}Delete import — TPS QA{% endblock %}
+{% block content %}
+<h1>Delete this import from the app?</h1>
+<p class="mono" style="word-break:break-all">{{ info.folder }}</p>
+<div class="err">
+  <b>This removes from the app:</b>
+  <ul class="reasons"><li>{{ info.plans }} plan export(s)</li><li>{{ info.pairs }} pair(s) with all their comparison results</li>
+    <li>{{ info.hand_checks }} Eclipse reading(s) entered on hand-check sheets</li>
+    {% if info.signoffs %}<li>the link between {{ info.signoffs }} recorded sign-off(s) and these pairs (the sign-off itself is kept)</li>{% endif %}</ul>
+  It cannot be undone in the app. <b>The export files on disk are not touched</b>, so you can import the folder again later. The audit trail keeps a record of the deletion.
+</div>
+<form method="post" class="inline">{% csrf_token %}<input type="hidden" name="folder" value="{{ info.folder }}"><input type="hidden" name="confirm" value="yes">
+  <button type="submit" style="background:#b4232c">Yes, delete this import</button></form>
+<a class="btn light" href="{% url 'qa:import' %}">Cancel</a>
+{% endblock %}

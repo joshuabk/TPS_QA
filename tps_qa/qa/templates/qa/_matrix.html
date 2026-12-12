@@ -1,0 +1,16 @@
+{% load qa_extras %}{# TG-119 style table: plans by machine group. Needs: matrix, tol #}
+<table class="matrix">
+  <thead><tr><th class="l">Plan</th>{% for g in matrix.groups %}<th>{{ g.group }}{% if g.linac_type %}<br><span class="small" style="font-weight:400">{{ g.linac_type }}</span>{% endif %}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for row in matrix.rows %}<tr><td class="l">{{ row.plan }}</td>
+    {% for p in row.cells %}{% if p %}<td class="nowrap {% if p.dose_status_shown == 'fail' %}cellbad{% elif p.dose_status_shown == 'pass' %}cellok{% else %}cellrev{% endif %}">{% if p.dose_result.points %}<a href="{% url 'qa:pair' p.pk %}">{{ p.dose_result.max_signed_pct|pct }}</a><br><span class="muted small">{{ p.dose_result.max_signed_diff_cgy|cgy }}</span>{% else %}<a href="{% url 'qa:pair' p.pk %}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</a>{% endif %}</td>{% else %}<td class="muted">—</td>{% endif %}{% endfor %}</tr>
+  {% empty %}<tr><td class="l" colspan="{{ matrix.groups|length|add:1 }}">No plans compared yet.</td></tr>{% endfor %}
+  </tbody>
+  {% if matrix.rows %}<tfoot>
+    <tr><th class="l">Plans compared</th>{% for g in matrix.groups %}<td>{{ g.spread.n }}</td>{% endfor %}</tr>
+    <tr><th class="l">Mean</th>{% for g in matrix.groups %}<td>{% if g.spread.n %}{{ g.spread.mean|pct:3 }}{% else %}—{% endif %}</td>{% endfor %}</tr>
+    <tr><th class="l">Standard deviation</th>{% for g in matrix.groups %}<td>{% if g.spread.sd is not None %}{{ g.spread.sd|apct:3 }}{% else %}—{% endif %}</td>{% endfor %}</tr>
+    <tr><th class="l">Confidence limit</th>{% for g in matrix.groups %}<td class="{% if g.spread.cl is not None and g.spread.cl > tol %}cellbad{% endif %}">{% if g.spread.cl is not None %}<b>{{ g.spread.cl|apct:3 }}</b>{% else %}—{% endif %}</td>{% endfor %}</tr>
+  </tfoot>{% endif %}
+</table>
+<p class="muted small">Each cell is the largest difference found at any point of that plan (new − reference, % of local dose, with the same difference in cGy underneath), coloured by the plan's result. Mean and standard deviation are taken over the plans of the group. Confidence limit = |mean| + 1.96 × standard deviation, as in AAPM TG-119{% if matrix.all.cl is not None %}; over all {{ matrix.all.n }} plans it is {{ matrix.all.cl|apct:3 }}{% endif %}. The pass rule is unchanged: every point within {{ tol }} %.</p>

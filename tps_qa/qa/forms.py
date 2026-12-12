@@ -14,9 +14,15 @@ class SettingsForm(forms.ModelForm):
     class Meta:
         model = QASettings
         fields = ["dose_tolerance_percent", "difference_mode", "pass_rule", "pass_fraction_percent",
-                  "high_dose_percent", "low_dose_percent", "field_sum_limit_percent", "worst_points_shown", "hand_check_points",
-                  "default_export_folder"]
-        widgets = {"default_export_folder": forms.TextInput(attrs={"size": 60})}
+                  "high_dose_percent", "low_dose_percent", "field_sum_limit_percent", "high_gradient_percent_per_mm", "worst_points_shown", "hand_check_points",
+                  "upgrade_date", "checksum_note", "default_export_folder"]
+        widgets = {"default_export_folder": forms.TextInput(attrs={"size": 60}),
+                   "upgrade_date": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),
+                   "checksum_note": forms.Textarea(attrs={"rows": 3, "cols": 70})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["upgrade_date"].input_formats = ["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d"]
 
     def clean(self):
         c = super().clean()
@@ -42,6 +48,13 @@ class ManualPairForm(forms.Form):
     old = PlanExportChoice(queryset=PlanExport.objects.all().prefetch_related("exports"), label="Reference")
     new = PlanExportChoice(queryset=PlanExport.objects.all().prefetch_related("exports"), label="New")
     note = forms.CharField(required=False, max_length=500, widget=forms.TextInput(attrs={"size": 70}))
+
+    def __init__(self, *args, folder=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if folder is not None:           # only plans of the import being shown
+            qs = PlanExport.objects.filter(folder=folder).prefetch_related("exports")
+            self.fields["old"].queryset = qs
+            self.fields["new"].queryset = qs
 
     def clean(self):
         c = super().clean()

@@ -1,0 +1,16 @@
+{% load qa_extras %}{# IAEA TECDOC-1583 style: one row per field and a summed row. Needs: rows (field rows), dr (plan dose result), tol #}
+<table>
+  <thead><tr><th class="l">Field</th><th class="l">Point of largest difference (x, y, z mm)</th><th>Reference (cGy)</th><th>New (cGy)</th><th>Difference (cGy)</th><th>Difference (%)</th><th>Criterion</th><th>Points outside</th><th class="l">Result</th></tr></thead>
+  <tbody>{% for r in rows %}
+    <tr class="{% if r.result == 'fail' %}bad{% endif %}"><td class="l">{{ r.field }}{% if r.old_mu != r.new_mu %} <b class="notmet small">MU {{ r.old_mu|num:2 }} → {{ r.new_mu|num:2 }}</b>{% endif %}</td>
+      {% if r.points %}<td class="l">{% if r.worst_x is not None %}{{ r.worst_x }}, {{ r.worst_y }}, {{ r.worst_z }}{% else %}—{% endif %}</td>
+      <td>{{ r.worst_old_cgy|num:2 }}</td><td>{{ r.worst_new_cgy|num:2 }}</td><td>{{ r.max_signed_diff_cgy|cgy }}</td><td>{{ r.max_signed_pct|pct }}</td><td>±{{ tol }} %</td><td>{{ r.points_outside }}</td>
+      {% else %}<td class="l muted" colspan="7">not compared</td>{% endif %}
+      <td class="l"><span class="badge {{ r.result }}" style="min-width:70px">{{ r.label|refword }}</span></td></tr>
+  {% endfor %}</tbody>
+  {% if dr.points %}<tfoot><tr class="{% if dr.points_outside %}bad{% endif %}"><th class="l">All fields summed (plan dose)</th>
+    <td class="l">{% if dr.worst_x is not None %}{{ dr.worst_x }}, {{ dr.worst_y }}, {{ dr.worst_z }}{% else %}—{% endif %}</td>
+    <td><b>{{ dr.worst_old_cgy|num:2 }}</b></td><td><b>{{ dr.worst_new_cgy|num:2 }}</b></td><td><b>{{ dr.max_signed_diff_cgy|cgy }}</b></td><td><b>{{ dr.max_signed_pct|pct }}</b></td><td>±{{ tol }} %</td><td><b>{{ dr.points_outside }}</b></td>
+    <td class="l"><span class="badge {% if dr.points_outside %}fail{% else %}pass{% endif %}" style="min-width:70px">{% if dr.points_outside %}Fail{% else %}Pass{% endif %}</span></td></tr></tfoot>{% endif %}
+</table>
+<p class="muted small">Each row shows the reference and new dose at the one point where that field differs most (largest % of local dose). The last row is the same for the plan dose, which is the sum of the fields. A difference of 0.01 cGy or less is the rounding of the export and counts as agreement whatever its percentage. A blank dose means the point is below the export threshold in that calculation.</p>

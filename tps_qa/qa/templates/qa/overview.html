@@ -1,10 +1,12 @@
 {% extends "qa/base.html" %}
 {% block content %}
 <h1>Dose grid comparisons</h1>
-<p class="muted">One row per pair of calculations, grouped by course. The status here covers the dose grid, field doses and plan inputs only; <a href="{% url 'qa:constraints' %}">constraint sets</a> and <a href="{% url 'qa:ct' %}">CT numbers</a> have their own sections. Tolerance {{ settings.dose_tolerance_percent }} %
+<p class="muted">One row per pair of calculations, grouped by course. The status here covers the dose grid, field doses and plan inputs only; {% if ct_section %}<a href="{% url 'qa:constraints' %}">constraint sets</a> and <a href="{% url 'qa:ct' %}">CT numbers</a> have their own sections.{% else %}<a href="{% url 'qa:constraints' %}">constraint sets</a> have their own section.{% endif %} Tolerance {{ settings.dose_tolerance_percent }} %
   ({{ settings.get_difference_mode_display|lower }}); pass rule: {{ settings.get_pass_rule_display|lower }}{% if settings.pass_rule == "fraction" %} ({{ settings.pass_fraction_percent }} %){% endif %}.
   {{ n_exports }} plan export(s) imported{% if last_import %}, last import {{ last_import.started|date:"Y-m-d H:i" }}{% endif %}.</p>
 
+{% if settings.upgrade_date %}<p class="small">Upgrade date: <b>{{ settings.upgrade_date|date:"Y-m-d H:i" }}</b>. Each plan shows when it was last calculated and whether that was <span class="tag before">before upgrade</span> or <span class="tag after">after upgrade</span>.</p>
+{% else %}<div class="warn noprint">Enter the date of the TPS upgrade in <a href="{% url 'qa:settings' %}">Settings</a> and every plan will be labelled as calculated before or after the upgrade.</div>{% endif %}
 <div class="cards">
   {% for label, status, n in counts %}
   <div class="card"><div class="k">{{ label }}</div><div class="v"><span class="badge {{ status }}">{{ n }}</span></div></div>
@@ -16,7 +18,7 @@
   <a class="btn light" href="{% url 'qa:manual_pair' %}">Pair by hand</a>
   <a class="btn light" href="{% url 'qa:report' %}">Printable QA report</a>
   <a class="btn light" href="{% url 'qa:summary_csv' %}">Download summary CSV</a>
-  <form class="inline" method="post" action="{% url 'qa:recompare_all' %}">{% csrf_token %}<button class="light" type="submit">Compare all again</button></form>
+  <form class="inline" method="post" action="{% url 'qa:recompare_all' %}" data-busy="Comparing all pairs again. This can take several minutes…">{% csrf_token %}<button class="light" type="submit">Compare all again</button></form>
   {% if show_hidden %}<a href="?">Hide hidden pairs</a>{% else %}<a href="?hidden=1">Show hidden pairs</a>{% endif %}
 </p>
 

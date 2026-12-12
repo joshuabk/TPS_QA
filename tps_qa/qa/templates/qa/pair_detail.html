@@ -14,7 +14,7 @@
 <p class="noprint">
   <a class="btn" href="{% url 'qa:pair_check' pair.pk %}">Hand-check sheet and traceability</a>
   {% if pair.comparable %}<a class="btn light" href="{% url 'qa:pair_points_csv' pair.pk %}">Download every point (CSV)</a>{% endif %}
-  <form class="inline" method="post" action="{% url 'qa:pair_recompare' pair.pk %}">{% csrf_token %}<button class="light">Compare again with current settings</button></form>
+  <form class="inline" method="post" action="{% url 'qa:pair_recompare' pair.pk %}" data-busy="Comparing this pair again…">{% csrf_token %}<button class="light">Compare again with current settings</button></form>
   <form class="inline" method="post" action="{% url 'qa:pair_hide' pair.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'qa:pair' pair.pk %}"><button class="light">{% if pair.hidden %}Show in overview and report{% else %}Hide from overview and report{% endif %}</button></form>
 </p>
 
@@ -25,7 +25,7 @@
   <tbody>
     <tr><td class="l">Group (course)</td><td class="l">{{ pair.old.group }}</td><td class="l">{{ pair.new.group }}</td></tr>
     <tr class="{% if pair.old.plan != pair.new.plan %}diff{% endif %}"><td class="l">Plan</td><td class="l">{{ pair.old.plan }}</td><td class="l">{{ pair.new.plan }}</td></tr>
-    <tr><td class="l">Site</td><td class="l">{{ pair.old.site }}</td><td class="l">{{ pair.new.site }}</td></tr>
+    {% if "Other" not in pair.old.site or "Other" not in pair.new.site %}<tr><td class="l">Site</td><td class="l">{{ pair.old.site }}</td><td class="l">{{ pair.new.site }}</td></tr>{% endif %}
     <tr><td class="l">Exported</td><td class="l">{{ pair.old.exported|date:"Y-m-d H:i:s" }} by {{ pair.old.exported_by|default:"—" }}</td><td class="l">{{ pair.new.exported|date:"Y-m-d H:i:s" }} by {{ pair.new.exported_by|default:"—" }}</td></tr>
     <tr><td class="l">Time in export <span class="muted">(with its source)</span></td>
       <td class="l">{{ pair.old.calculated|date:"Y-m-d H:i:s"|default:"unknown" }} <span class="muted">({{ pair.old.calculated_source }})</span></td>
@@ -44,8 +44,13 @@
 <h2>Inputs to the calculation <span class="note">these should not change in a recalculation</span></h2>
 <table>
   <thead><tr><th class="l">Item</th><th class="l">Reference</th><th class="l">New</th></tr></thead>
-  <tbody>{% for d in plan_inputs %}<tr class="{% if d.differs %}diff{% endif %}"><td class="l">{{ d.item }}</td><td class="l mono">{{ d.old }}</td><td class="l mono">{{ d.new }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for d in main_inputs %}<tr class="{% if d.differs %}diff{% endif %}"><td class="l">{{ d.item }}</td><td class="l mono">{{ d.old }}</td><td class="l mono">{{ d.new }}</td></tr>{% endfor %}
+  <tr class="{% if field_inputs_differ %}diff{% endif %}"><td class="l">MU and energy of each field</td>
+    <td class="l" colspan="2">{{ n_fields }} field(s): {% if field_inputs_differ %}<b>{{ field_inputs_differ }} value(s) differ</b> (shown above){% else %}all identical{% endif %}</td></tr></tbody>
 </table>
+{% if same_field_inputs %}<details class="noprint"><summary>Show the MU and energy of every field ({{ same_field_inputs|length }} identical values)</summary>
+<table><thead><tr><th class="l">Item</th><th class="l">Reference</th><th class="l">New</th></tr></thead>
+  <tbody>{% for d in same_field_inputs %}<tr><td class="l">{{ d.item }}</td><td class="l mono">{{ d.old }}</td><td class="l mono">{{ d.new }}</td></tr>{% endfor %}</tbody></table></details>{% endif %}
 <h3>Calculation and version <span class="muted small">(expected to change after an upgrade)</span></h3>
 <table>
   <thead><tr><th class="l">Item</th><th class="l">Reference</th><th class="l">New</th></tr></thead>
@@ -69,6 +74,26 @@
   in new file only: {{ dr.points_new_only }} (reference below its threshold {{ dr.old_threshold_cgy|acgy }}). Such a point agrees when its dose is no more than the other file's threshold plus the tolerance.
   Differences of 0.01 cGy or less are the rounding of the export and count as agreement.</p>
 
+{% with g=dr.gradient %}{% if g %}
+<h3>High-gradient regions: penumbra, build-up and field edges <span class="muted small">(reference dose changes by at least {{ g.threshold_percent_per_mm }} % of maximum per mm)</span></h3>
+{% if not g.available %}<p class="muted">Not available for this pair{% if g.error %} ({{ g.error }}){% endif %}.</p>
+{% elif not g.points %}<p class="muted">No point of this grid has a gradient that steep.</p>
+{% else %}
+<div class="cards">
+  <div class="card"><div class="k">High-gradient points</div><div class="v">{{ g.points }}</div><div class="s">{{ g.percent_of_points|apct }} of the grid; steepest {{ g.max_gradient_percent_per_mm }} %/mm</div></div>
+  <div class="card"><div class="k">Largest equivalent shift</div><div class="v">{{ g.max_shift_mm|num:3 }} mm</div><div class="s">mean {{ g.mean_shift_mm|num:3 }} mm; 95 % of points within {{ g.p95_shift_mm|num:3 }} mm</div></div>
+  <div class="card"><div class="k">Shift over 1 mm</div><div class="v">{{ g.points_shift_over_1mm }}</div><div class="s">points (MPPG 5.b allows 1 mm)</div></div>
+  <div class="card"><div class="k">Largest dose difference there</div><div class="v">{{ g.max_signed_pct|pct }}</div><div class="s">{{ g.max_signed_diff_cgy|cgy }}; {{ g.max_pct_of_max|pct }} of the maximum dose</div></div>
+  <div class="card"><div class="k">Outside {{ s.dose_tolerance_percent }} %</div><div class="v">{{ g.points_outside }}</div><div class="s">{{ g.points_identical }} of {{ g.points }} identical</div></div>
+</div>
+<p class="muted small">Equivalent shift = dose difference ÷ dose gradient: how far the reference dose would have to move sideways to explain the difference at that point.
+  The gradient is measured between neighbouring grid points {{ g.spacing_mm|num }} mm apart, so a penumbra narrower than the grid spacing is smoothed and the true gradient is steeper than shown. A finer export grid gives a sharper test.</p>
+{% if g.worst_points and g.max_shift_mm %}<details><summary>The {{ g.worst_points|length }} high-gradient points with the largest shift</summary>
+<table><thead><tr><th>x (mm)</th><th>y (mm)</th><th>z (mm)</th><th>Reference (cGy)</th><th>New (cGy)</th><th>Difference (cGy)</th><th>Difference (%)</th><th>Gradient (%/mm)</th><th>Shift (mm)</th></tr></thead>
+  <tbody>{% for p in g.worst_points %}<tr class="{% if p.shift_mm > 1 %}bad{% endif %}"><td>{{ p.x }}</td><td>{{ p.y }}</td><td>{{ p.z }}</td><td>{{ p.old|num }}</td><td>{{ p.new|num }}</td><td>{{ p.diff_cgy|cgy:3 }}</td><td>{{ p.pct|pct:3 }}</td><td>{{ p.gradient_percent_per_mm }}</td><td>{{ p.shift_mm|num:3 }}</td></tr>{% endfor %}</tbody></table></details>{% endif %}
+{% endif %}
+{% else %}<p class="muted small noprint">Press “Compare again with current settings” to add the high-gradient (penumbra) comparison to this page.</p>{% endif %}{% endwith %}
+
 <h3>By dose level <span class="muted small">(percent of the reference maximum: high ≥ {{ s.high_dose_percent }} %, low &lt; {{ s.low_dose_percent }} %)</span></h3>
 <table>
   <thead><tr><th class="l">Dose level</th><th>Points</th><th>Largest difference</th><th>Largest (cGy)</th><th>Mean difference</th><th>Mean (cGy)</th><th>Within tolerance</th><th>Outside</th></tr></thead>
@@ -88,6 +113,9 @@
   <div><h3>Difference against dose (cGy)</h3>{% svg_scatter dr.scatter s.dose_tolerance_percent mode_label 3 "cGy" %}</div>
 </div>
 
+{% if dr.profiles %}<h3>Reference and new dose overlaid through the worst point <span class="muted small">(shown because points are outside tolerance)</span></h3>
+{% include "qa/_profiles.html" with tol=s.dose_tolerance_percent %}{% endif %}
+
 <h3>Difference maps through the worst point ({{ dr.planes_through.x }}, {{ dr.planes_through.y }}, {{ dr.planes_through.z }} mm)</h3>
 <p class="muted small">Red: new higher; blue: new lower; grey: below threshold in both. Outlined cells are outside tolerance; the circle marks the worst point. Hover a cell for its value.</p>
 <div class="grid3">{% for name, pl, marker in planes %}<div><b>{{ name|capfirst }}</b> <span class="muted">({{ pl.fixed_axis }} = {{ pl.fixed_mm }} mm), %</span><br>{% svg_plane pl s.dose_tolerance_percent marker "pct" "%" %}</div>{% endfor %}</div>
@@ -98,12 +126,15 @@
 <p class="small">Field-sum check (largest difference between the sum of field doses and the plan dose, % of max):
   reference {{ f.old_field_sum_check_pct|num:4 }} %, new {{ f.new_field_sum_check_pct|num:4 }} %.</p>
 {% if f.skipped_reason %}<div class="warn">{{ f.skipped_reason|capfirst }}.</div>{% endif %}
+{% include "qa/_field_table.html" with rows=field_rows tol=s.dose_tolerance_percent %}
+<h3>Per-field statistics over all points</h3>
 <table>
-  <thead><tr><th class="l">Field</th><th class="l">Energy</th><th>Reference MU</th><th>New MU</th><th>Reference max (cGy)</th><th>New max (cGy)</th><th>Points</th><th>Largest difference</th><th>Largest (cGy)</th><th>Mean</th><th>Within tolerance</th><th class="l">Result</th></tr></thead>
+  <thead><tr><th class="l">Field</th><th class="l">Energy</th><th>Reference max (cGy)</th><th>New max (cGy)</th><th>Points</th><th>Largest difference</th><th>Largest (cGy)</th><th>Mean</th><th>Within tolerance</th><th>Penumbra points</th><th>Largest penumbra shift</th><th class="l">Result</th></tr></thead>
   <tbody>{% for r in f.rows %}
-    <tr class="{% if r.passes is False %}bad{% elif r.old_mu != r.new_mu %}diff{% endif %}"><td class="l">{{ r.field }}</td><td class="l">{{ r.energy }}</td><td>{{ r.old_mu|num }}</td><td>{{ r.new_mu|num }}</td>
+    <tr class="{% if r.passes is False %}bad{% elif r.old_mu != r.new_mu %}diff{% endif %}"><td class="l">{{ r.field }}{% if r.old_mu != r.new_mu %}<br><b class="notmet small">MU {{ r.old_mu|num }} → {{ r.new_mu|num }}</b>{% endif %}</td><td class="l">{{ r.energy }}</td>
       <td>{{ r.old_max_cgy|num }}</td><td>{{ r.new_max_cgy|num }}</td><td>{{ r.points|default:"—" }}</td>
       <td>{{ r.max_signed_pct|pct }}</td><td>{{ r.max_signed_diff_cgy|cgy }}</td><td>{{ r.mean_pct|pct:3 }}</td><td>{% if r.points %}{{ r.percent_within|apct }}{% else %}—{% endif %}</td>
+      <td>{{ r.gradient.points|default_if_none:"—" }}</td><td class="nowrap">{% if r.gradient.points %}{{ r.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
       <td class="l">{% if r.note %}{{ r.note|refword }}{% elif r.passes %}within tolerance{% elif r.passes is False %}{{ r.points_outside }} outside{% else %}not compared{% endif %}</td></tr>
   {% endfor %}</tbody>
 </table>
@@ -135,9 +166,9 @@
   (<span class="badge {{ pair.constraint_status }}">{{ pair.STATUS_LABELS|get:pair.constraint_status }}</span>).</p>
 {% else %}<p class="muted">No constraint set in {% if pair.old.constraint_export %}the new{% elif pair.new.constraint_export %}the reference{% else %}either{% endif %} export.</p>{% endif %}
 
-<h2>CT numbers and density</h2>
+{% if ct_section %}<h2>CT numbers and density</h2>
 {% if pair.ct_result %}<p>CT numbers are compared in their own section:
   <a href="{% url 'qa:ct_pair' pair.pk %}">CT comparison for this pair</a>
   (<span class="badge {{ pair.ct_status }}">{{ pair.STATUS_LABELS|get:pair.ct_status }}</span>).</p>
-{% else %}<p class="muted">No CT grid in one or both exports (CT grids are exported for prostate and head &amp; neck plans only).</p>{% endif %}
+{% else %}<p class="muted">No CT grid in one or both exports (CT grids are exported for prostate and head &amp; neck plans only).</p>{% endif %}{% endif %}
 {% endblock %}

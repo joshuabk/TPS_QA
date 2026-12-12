@@ -4,7 +4,7 @@ import tempfile
 
 import numpy as np
 import pandas as pd
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 
 from .models import Export, Pair, PlanExport, QASettings
 from .services import compare, pairing
@@ -136,7 +136,7 @@ class SyntheticExportTests(TestCase):
         self.assertEqual(p3.status, Pair.FAIL)
         s.dose_tolerance_percent = 1.0
         s.save()
-        self.assertTrue(p3.ct_result["identical"])
+        self.assertEqual(p3.ct_result, {})          # the CT section is switched off
         p4 = self.pair("TPS_Syn4")
         self.assertEqual(p4.status, Pair.NOT_COMPARABLE)
         self.assertTrue(any("image" in r for r in p4.not_comparable_reasons))
@@ -318,6 +318,7 @@ class SeparateSectionsTest(TestCase):
             self.assertEqual(len(r.context["rows"]), pe.constraint_export.constraint_rows.count())
 
 
+@override_settings(CT_SECTION=True)
 class CtSectionTest(TestCase):
     def test_ct_pages(self):
         import tempfile
@@ -342,3 +343,258 @@ class CtSectionTest(TestCase):
             r = self.client.get(reverse("qa:ct_plan", args=[pe.pk]))
             self.assertEqual(r.status_code, 200)
             self.assertTrue(r.context["preview"])
+
+
+class ProgressAndMppgTest(TestCase):
+    def test_progress_upgrade_labels_and_mppg_report(self):
+        import tempfile
+        from datetime import datetime
+        from django.core.management import call_command
+        from django.urls import reverse
+        from . import views
+        from .models import ImportRun, Pair, QASettings
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            r = self.client.post(reverse("qa:import"), {"folder": d})
+            self.assertContains(r, "14 imported")
+            run = ImportRun.objects.first()
+            self.assertEqual(run.stage, "done")
+            st = self.client.get(reverse("qa:import_status", args=[run.pk])).json()
+            self.assertFalse(st["running"])
+            # a running import shows the progress panel
+            run2 = ImportRun.objects.create(folder=d, stage="comparing", progress_done=2, progress_total=5)
+            views._ACTIVE_IMPORTS.add(run2.pk)
+            views.SYNC_IMPORT = False
+            try:
+                r = self.client.get(reverse("qa:import"))
+                self.assertContains(r, 'id="progress"')
+                self.assertEqual(self.client.get(reverse("qa:import_status", args=[run2.pk])).json()["percent"], 40)
+                views._ACTIVE_IMPORTS.discard(run2.pk)
+                # the same run, once the app that started it is gone, is reported as interrupted
+                self.assertIsNone(views._active_import())
+            finally:
+                views._ACTIVE_IMPORTS.discard(run2.pk)
+                views.SYNC_IMPORT = True
+            run2.refresh_from_db()
+            self.assertEqual(run2.stage, "failed")
+
+            s = QASettings.get()
+            s.upgrade_date = datetime(2026, 2, 1, 12, 0)
+            s.save()
+            p = next(p for p in Pair.objects.select_related("old", "new") if p.old.calc_time and p.new.calc_time
+                     and p.old.calc_time < s.upgrade_date < p.new.calc_time)
+            self.assertEqual((p.old.upgrade_side, p.new.upgrade_side, p.upgrade_check), ("before", "after", "ok"))
+            r = self.client.get(reverse("qa:overview"))
+            self.assertContains(r, "before upgrade")
+            self.assertContains(r, "after upgrade")
+            r = self.client.get(reverse("qa:mppg"))
+            self.assertEqual(r.status_code, 200)
+            self.assertContains(r, "section 9")
+            self.assertTrue(r.context["group_rows"])
+            self.assertNotContains(r, "Coverage by beam energy")
+            self.assertEqual(sum(r.context["n"].values()), len(r.context["pairs"]))
+            self.assertEqual(self.client.get(reverse("qa:exports")).status_code, 200)
+            self.assertEqual(self.client.get(reverse("qa:settings")).status_code, 200)
+            r = self.client.post(reverse("qa:settings"), {**{k: v for k, v in s.as_dict().items()},
+                                 "upgrade_date": "2026-02-01T12:00", "checksum_note": "Verified by vendor", "default_export_folder": ""})
+            self.assertEqual(r.status_code, 302)
+            self.assertContains(self.client.get(reverse("qa:mppg")), "Verified by vendor")
+
+
+class SeparateImportsTest(TestCase):
+    """Each export folder is its own analysis and can be deleted on its own."""
+
+    def test_two_folders_stay_apart_and_delete(self):
+        import tempfile
+        from django.core.management import call_command
+        from django.urls import reverse
+        from . import views
+        from .models import Export, ImportRun, Pair, PlanExport, QASettings
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            call_command("make_synthetic", a, verbosity=0)
+            call_command("make_synthetic", b, verbosity=0)       # the same plans again, in a second folder
+            self.assertContains(self.client.post(reverse("qa:import"), {"folder": a}), "14 imported")
+            self.assertContains(self.client.post(reverse("qa:import"), {"folder": b}), "14 imported")
+            fa, fb = os.path.abspath(a), os.path.abspath(b)
+            self.assertEqual(PlanExport.objects.filter(folder=fa).count(), PlanExport.objects.filter(folder=fb).count())
+            self.assertEqual(Pair.objects.count(), 10)
+            self.assertFalse([p for p in Pair.objects.select_related("old", "new") if p.old.folder != p.new.folder])
+            self.assertEqual(len(views.analyses()), 2)
+            self.assertEqual(views.current_folder(), fb)                      # the newest import is shown
+            r = self.client.get(reverse("qa:overview"))
+            self.assertEqual(sum(len(v) for v in r.context["groups"].values()), 5)
+            self.assertContains(r, "Showing import")
+            # switch to the first import
+            self.client.post(reverse("qa:select_analysis"), {"folder": fa, "next": "/"})
+            self.assertEqual(views.current_folder(), fa)
+            r = self.client.get(reverse("qa:overview"))
+            self.assertTrue(all(p.new.folder == fa for v in r.context["groups"].values() for p in v))
+            for name in ("qa:constraints", "qa:exports", "qa:mppg", "qa:report", "qa:manual_pair", "qa:import"):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 200, name)
+            # delete it: confirmation page first, then the delete itself
+            r = self.client.get(reverse("qa:delete_analysis"), {"folder": fa})
+            self.assertContains(r, "Yes, delete this import")
+            self.assertEqual(PlanExport.objects.filter(folder=fa).count(), 10)
+            self.client.post(reverse("qa:delete_analysis"), {"folder": fa, "confirm": "yes"})
+            self.assertEqual(PlanExport.objects.filter(folder=fa).count(), 0)
+            self.assertEqual(Export.objects.filter(json_path__startswith=fa).count(), 0)
+            self.assertEqual(ImportRun.objects.filter(folder=fa).count(), 0)
+            self.assertEqual(Pair.objects.count(), 5)
+            self.assertEqual(PlanExport.objects.filter(folder=fb).count(), 10)
+            self.assertTrue(os.path.exists(os.path.join(a, os.listdir(a)[0])))   # files on disk untouched
+            self.assertEqual(views.current_folder(), fb)
+            # and it can be imported again
+            self.assertContains(self.client.post(reverse("qa:import"), {"folder": a}), "14 imported")
+            self.assertEqual(Pair.objects.count(), 10)
+
+
+class GroupReportTest(TestCase):
+    def test_groups_page_lists_plans_and_fields(self):
+        import tempfile
+        from django.core.management import call_command
+        from django.urls import reverse
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            self.client.post(reverse("qa:import"), {"folder": d})
+            r = self.client.get(reverse("qa:groups"))
+            self.assertEqual(r.status_code, 200)
+            groups = {g["group"]: g for g in r.context["all_groups"]}
+            self.assertEqual(len(groups), 5)
+            self.assertEqual(groups["TPS_Syn1"]["status"], "pass")
+            self.assertEqual(groups["TPS_Syn2"]["status"], "fail")
+            self.assertGreater(groups["TPS_Syn2"]["fields_fail"], 0)
+            g1 = groups["TPS_Syn1"]
+            self.assertEqual(g1["fields"], g1["fields_pass"])
+            self.assertGreater(g1["fields"], 0)
+            self.assertContains(r, "F1_LAT")
+            r = self.client.get(reverse("qa:groups"), {"group": "TPS_Syn2"})
+            self.assertEqual(len(r.context["groups"]), 1)
+            self.assertContains(self.client.get(reverse("qa:mppg")), "Results by machine group")
+
+
+class GradientTest(TestCase):
+    def test_high_gradient_analysis(self):
+        import numpy as np
+        import pandas as pd
+        from .services import compare
+        # a field edge: 100 cGy inside, falling linearly to 0 over 10 mm, on a 2 mm grid
+        xs = np.arange(-40, 42, 2.0)
+        pts = [(x, y, z) for x in xs for y in (0.0, 2.0, 4.0) for z in (0.0, 2.0, 4.0)]
+
+        def dose(x, shift=0.0):
+            return float(np.clip((20 - (x - shift)) / 10.0, 0, 1) * 100)
+
+        def frame(shift):
+            df = pd.DataFrame(pts, columns=["x_mm", "y_mm", "z_mm"])
+            df["Dose_cGy"] = [dose(x, shift) for x, _, _ in pts]
+            for c, k in (("x_mm", "kx"), ("y_mm", "ky"), ("z_mm", "kz")):
+                df[k] = np.round(df[c] * 100).astype(np.int64)
+            return df
+
+        s = QASettings.get().as_dict()
+        old, new = frame(0.0), frame(0.5)                     # the new calculation is shifted by 0.5 mm
+        res, m = compare.compare_columns(old, new, "Dose_cGy", "Dose_cGy", 0.0, 0.0, 100.0, s, 2.0)
+        g = res["gradient"]
+        self.assertTrue(g["available"])
+        self.assertGreater(g["points"], 0)
+        self.assertAlmostEqual(g["max_gradient_percent_per_mm"], 10.0, delta=0.01)
+        self.assertAlmostEqual(g["max_shift_mm"], 0.5, delta=0.26)     # edge points use one-sided gradients
+        self.assertLessEqual(g["points_shift_over_1mm"], 0)
+        self.assertTrue(g["worst_points"])
+        # identical calculations: no shift at all
+        res, _ = compare.compare_columns(old, old, "Dose_cGy", "Dose_cGy", 0.0, 0.0, 100.0, s, 2.0)
+        self.assertEqual(res["gradient"]["max_shift_mm"], 0)
+
+
+class ReportExhibitsTest(TestCase):
+    def test_matrix_field_table_histogram_and_profiles(self):
+        import tempfile
+        import numpy as np
+        from django.core.management import call_command
+        from django.urls import reverse
+        from . import views
+        from .services import compare
+        # fixed bins: edges on the tolerance, zero in the centre bin, a point on the edge counts as inside
+        h = compare.fixed_histogram(np.array([0.0, 1.0, -1.0, 1.01, 5.0, np.inf, 0.19]), 1.0)
+        self.assertEqual(len(h["counts"]), 15)
+        self.assertEqual(h["counts"][7], 2)          # 0 and 0.19
+        self.assertEqual(h["counts"][9], 1)          # +1.0 is the last bin inside the tolerance
+        self.assertEqual(h["counts"][5], 1)          # -1.0 likewise
+        self.assertEqual(h["counts"][10], 1)         # 1.01 is the first bin outside
+        self.assertEqual(h["counts"][14], 2)         # 5 and infinity in the end bin
+        sp = views._spread([1.0, 2.0, 3.0])
+        self.assertAlmostEqual(sp["mean"], 2.0)
+        self.assertAlmostEqual(sp["sd"], 1.0)
+        self.assertAlmostEqual(sp["cl"], 2.0 + 1.96)
+        self.assertIsNone(views._spread([1.0])["cl"])
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            self.client.post(reverse("qa:import"), {"folder": d})
+            fail = Pair.objects.get(new__group="TPS_Syn2")
+            ok = Pair.objects.get(new__group="TPS_Syn1")
+            dr = fail.dose_result
+            # reference and new dose at the worst point reproduce the reported difference
+            self.assertAlmostEqual(dr["worst_new_cgy"] - dr["worst_old_cgy"], dr["max_signed_diff_cgy"], places=2)
+            self.assertEqual(sum(dr["hist_fixed"]["counts"]), dr["points"])
+            self.assertLessEqual(dr["percent_within"], dr["percent_within_2x"])
+            self.assertIn("profiles", dr)                      # figures only for plans outside tolerance
+            self.assertNotIn("profiles", ok.dose_result)
+            prof = dr["profiles"]["x"]
+            self.assertIn(dr["planes_through"]["x"], prof["pos"])
+            r = self.client.get(reverse("qa:groups"))
+            m = r.context["matrix"]
+            self.assertEqual(len(m["groups"]), 5)
+            self.assertTrue(any(row["plan"] == fail.new.plan for row in m["rows"]))
+            self.assertContains(r, "Confidence limit")
+            r = self.client.get(reverse("qa:mppg"))
+            self.assertContains(r, "Confidence limit")
+            self.assertContains(r, "All fields summed (plan dose)")
+            self.assertContains(r, "Appendix: figures for plans outside tolerance")
+            self.assertEqual([p.pk for p in r.context["figures"]], [fail.pk])
+            r = self.client.get(reverse("qa:pair", args=[fail.pk]))
+            self.assertContains(r, "All fields summed (plan dose)")
+            self.assertContains(r, "Reference and new dose overlaid")
+            self.assertNotContains(self.client.get(reverse("qa:pair", args=[ok.pk])), "Reference and new dose overlaid")
+
+
+class MachineGroupLabelTest(TestCase):
+    def test_machine_names_and_typed_linac_type(self):
+        import tempfile
+        from django.core.management import call_command
+        from django.urls import reverse
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            self.client.post(reverse("qa:import"), {"folder": d})
+            r = self.client.get(reverse("qa:groups"))
+            g = {x["group"]: x for x in r.context["all_groups"]}
+            self.assertEqual(g["TPS_Syn1"]["machines"], ["SYN_LINAC_1"])
+            self.assertEqual(g["TPS_Syn1"]["linac_type"], "")
+            from .models import linac_type_from_name as t
+            self.assertEqual([t(n) for n in ("NSCTrueBeam2758", "CON_TB6488", "SNL_TB1123", "CANiX", "COV23iX", "DECiX-S",
+                                             "LAW23EX1", "DEC21EX1", "Elekta80", "ElektaAgility", "SYN_LINAC_1")],
+                             ["Varian TrueBeam"] * 3 + ["Varian iX"] * 3 + ["Varian EX"] * 2 + ["Elekta"] * 2 + [""])
+            self.client.post(reverse("qa:group_labels"), {"linac_TPS_Syn1": "TrueBeam", "linac_TPS_Syn2": ""})
+            r = self.client.get(reverse("qa:groups"))
+            g = {x["group"]: x for x in r.context["all_groups"]}
+            self.assertEqual(g["TPS_Syn1"]["linac_type"], "TrueBeam")
+            self.assertContains(r, "TPS_Syn1: TrueBeam")
+            self.assertContains(self.client.get(reverse("qa:mppg")), "TrueBeam")
+
+
+class CtSectionOffTest(TestCase):
+    def test_ct_section_is_gone(self):
+        import tempfile
+        from django.core.management import call_command
+        from django.urls import reverse
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            self.client.post(reverse("qa:import"), {"folder": d})
+            self.assertFalse([p for p in Pair.objects.all() if p.ct_result])
+            self.assertEqual(self.client.get(reverse("qa:ct")).status_code, 404)
+            p = Pair.objects.first()
+            for url in (reverse("qa:overview"), reverse("qa:mppg"), reverse("qa:report"), reverse("qa:groups"),
+                        reverse("qa:pair", args=[p.pk])):
+                r = self.client.get(url)
+                self.assertEqual(r.status_code, 200)
+                self.assertNotContains(r, ">CT numbers<")
+                self.assertNotContains(r, "CT numbers and density")

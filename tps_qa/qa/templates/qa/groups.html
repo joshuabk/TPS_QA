@@ -1,0 +1,79 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}Results by machine group — TPS QA{% endblock %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:flex-end">
+  <div><h1>Results by machine group</h1>
+  <p class="muted">Each course group is one group of matched machines. For every group: the result of every plan, and under each plan the result of every field that was compared.
+    Tolerance {{ settings.dose_tolerance_percent }} % ({{ settings.get_difference_mode_display|lower }}). Prepared {{ now|date:"Y-m-d H:i" }}.</p></div>
+  <div class="noprint"><button onclick="window.print()">Print</button></div>
+</div>
+
+{% if only %}<p class="noprint"><a href="{% url 'qa:groups' %}">Show all groups</a></p>{% else %}
+<h2>Summary</h2>
+<table>
+  <thead><tr><th class="l">Machine group (course)</th><th class="l">Linac</th><th class="l">Beam energies in the plans</th><th>Plans compared</th><th>Pass</th><th>Review</th><th>Fail</th><th>Not comparable</th><th>Fields compared</th><th>Fields passed</th><th>Fields failed</th><th class="l">Group result</th></tr></thead>
+  <tbody>{% for g in all_groups %}
+    <tr class="{% if g.status == 'fail' %}bad{% elif g.status == 'review' %}diff{% endif %}"><td class="l"><a href="{% url 'qa:groups' %}?group={{ g.group|urlencode:"" }}"><b>{{ g.group }}</b></a></td><td class="l">{% if g.linac_type or g.machines %}{% if g.linac_type %}<b>{{ g.linac_type }}</b>{% endif %}{% if g.machines %}{% if g.linac_type %}<br>{% endif %}<span class="muted small">{{ g.machines|join:", " }}</span>{% endif %}{% else %}—{% endif %}</td><td class="l">{{ g.energies|join:", "|default:"—" }}</td>
+      <td>{{ g.total }}</td><td>{{ g.n.pass }}</td><td>{{ g.n.review|add:g.n.pending }}</td><td>{{ g.n.fail }}</td><td>{{ g.n.not_comparable }}</td>
+      <td>{{ g.fields }}</td><td>{{ g.fields_pass }}</td><td>{{ g.fields_fail }}</td>
+      <td class="l"><span class="badge {{ g.status }}">{{ g.label }}</span></td></tr>
+  {% empty %}<tr><td class="l" colspan="12">No plans in this import yet.</td></tr>{% endfor %}</tbody>
+</table>
+<details class="noprint" style="margin:8px 0"><summary>Name the linac type of each group</summary>
+<form method="post" action="{% url 'qa:group_labels' %}">{% csrf_token %}
+<table style="width:auto"><thead><tr><th class="l">Machine group</th><th class="l">Machine name(s) in Eclipse's calculation logs</th><th class="l">Linac type (leave blank to use the one shown in grey, worked out from the name)</th></tr></thead>
+<tbody>{% for g in all_groups %}<tr><td class="l">{{ g.group }}</td><td class="l">{{ g.machines|join:", "|default:"not in the logs" }}</td><td class="l"><input type="text" name="linac_{{ g.group }}" value="{{ g.linac_typed }}" placeholder="{{ g.linac_guessed|default:'not known' }}" size="34"></td></tr>{% endfor %}</tbody></table>
+<button type="submit">Save linac types</button></form></details>
+<p class="muted small">The machine names come from Eclipse's calculation logs in the exports. The exports do not say what type of linac a machine is, so the type is worked out from the machine name (TB or TrueBeam = Varian TrueBeam, iX = Varian iX, EX = Varian EX, Elekta = Elekta). A type typed in the box above replaces it.</p>
+<h2>Plans by machine group <span class="note">largest difference of each plan; mean, standard deviation and confidence limit per group</span></h2>
+{% include "qa/_matrix.html" with tol=settings.dose_tolerance_percent %}
+<p class="muted small">A group passes when every plan and every compared field in it passes. “Review” means nothing failed but something needs a physicist's look (the reason is shown with the plan).</p>
+{% endif %}
+
+{% for g in groups %}
+<h2 style="page-break-before:auto">{{ g.group }}{% if g.linac_type %}: {{ g.linac_type }}{% endif %}{% if g.machines %} <span class="note">{{ g.machines|join:", " }}</span>{% endif %} &nbsp;<span class="badge {{ g.status }}">{{ g.label }}</span>
+  <span class="note">{{ g.total }} plan(s) compared: {{ g.n.pass }} pass, {{ g.n.review|add:g.n.pending }} review, {{ g.n.fail }} fail{% if g.n.not_comparable %}, {{ g.n.not_comparable }} not comparable{% endif %}; {{ g.fields }} field(s): {{ g.fields_pass }} pass, {{ g.fields_fail }} fail{% if g.fields_skipped %}, {{ g.fields_skipped }} not compared{% endif %}</span></h2>
+{% if g.pairs %}
+<table>
+  <thead><tr><th class="l">Plan / field</th><th class="l">Energy</th><th class="l">Reference calculated</th><th class="l">New calculated</th>
+    <th>Points</th><th>Largest difference</th><th>Mean difference</th><th>Points outside</th><th>Penumbra points</th><th>Largest penumbra shift</th><th class="l">Result</th></tr></thead>
+  <tbody>
+  {% for p in g.pairs %}{% with dr=p.dose_result %}
+    <tr class="planrow {% if p.dose_status_shown == 'fail' %}bad{% elif p.dose_status_shown != 'pass' %}diff{% endif %}">
+      <td class="l"><a href="{% url 'qa:pair' p.pk %}">{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}</a> <span class="muted small">whole plan</span></td>
+      <td class="l">{{ p.new.energies|join:", "|default:"—" }}</td>
+      <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.old.upgrade_side %} <span class="tag {{ p.old.upgrade_side }}">{{ p.old.upgrade_side }}</span>{% endif %}</td>
+      <td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.new.upgrade_side %} <span class="tag {{ p.new.upgrade_side }}">{{ p.new.upgrade_side }}</span>{% endif %}</td>
+      <td>{{ dr.points|default:"—" }}</td>
+      <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }} / {{ dr.max_signed_diff_cgy|cgy }}{% else %}—{% endif %}</td>
+      <td class="nowrap">{% if dr.points %}{{ dr.mean_pct|pct:3 }}{% else %}—{% endif %}</td>
+      <td>{% if dr.points %}{{ dr.points_outside }}{% else %}—{% endif %}</td>
+      <td>{{ dr.gradient.points|default_if_none:"—" }}</td><td class="nowrap">{% if dr.gradient.points %}{{ dr.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
+      <td class="l"><span class="badge {{ p.dose_status_shown }}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</span></td></tr>
+    {% if p.dose_reasons_shown %}<tr class="fieldrow"><td class="l" colspan="11"><span class="muted">Why:</span> {% for r in p.dose_reasons_shown %}{{ r|refword }}{% if not forloop.last %} &nbsp;•&nbsp; {% endif %}{% endfor %}</td></tr>{% endif %}
+    {% for f in p.field_rows %}
+    <tr class="fieldrow {% if f.result == 'fail' %}bad{% endif %}">
+      <td class="l">{{ f.field }}</td><td class="l">{{ f.energy|default:"—" }}</td>
+<td class="l muted" colspan="2">field{% if f.old_mu != f.new_mu %} <b class="notmet">MU {{ f.old_mu|num:2 }} → {{ f.new_mu|num:2 }}</b>{% endif %}</td>
+      <td>{{ f.points|default:"—" }}</td>
+      <td class="nowrap">{% if f.points %}{{ f.max_signed_pct|pct }} / {{ f.max_signed_diff_cgy|cgy }}{% else %}—{% endif %}</td>
+      <td class="nowrap">{% if f.points %}{{ f.mean_pct|pct:3 }}{% else %}—{% endif %}</td>
+      <td>{% if f.points %}{{ f.points_outside }}{% else %}—{% endif %}</td>
+      <td>{{ f.gradient.points|default_if_none:"—" }}</td><td class="nowrap">{% if f.gradient.points %}{{ f.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
+      <td class="l"><span class="badge {{ f.result }}" style="min-width:70px">{{ f.label|refword }}</span></td></tr>
+    {% empty %}
+    <tr class="fieldrow"><td class="l muted" colspan="11">{% if dr.points %}The export has no per-field dose columns for this plan, so only the whole plan was compared.{% else %}No field comparison.{% endif %}</td></tr>
+    {% endfor %}
+    {% if p.fields_skipped_reason %}<tr class="fieldrow"><td class="l" colspan="11"><span class="badge review" style="min-width:0">Fields not compared</span> {{ p.fields_skipped_reason|refword }}.</td></tr>{% endif %}
+  {% endwith %}{% endfor %}
+  </tbody>
+</table>
+{% if g.hist %}<div style="max-width:580px"><b class="small">All dose points of {{ g.group }} ({{ g.hist.plans }} plan(s))</b><br>{% svg_fixed_histogram g.hist %}</div>{% endif %}
+{% else %}<p class="muted">No plan in this group has a reference and a new calculation to compare.</p>{% endif %}
+{% if g.unpaired %}<p class="small"><span class="badge not_comparable" style="min-width:0">Not compared</span> Plans in this group with no matching partner (same image and fields):
+  {% for pe in g.unpaired %}{{ pe.plan }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+{% empty %}<p class="muted">No plans in this import yet.</p>
+{% endfor %}
+<p class="muted small">Differences are new − reference, shown as percent and cGy. A field is compared on its own dose column in the export. “Penumbra points” are the high-gradient points (reference dose changing by at least {{ settings.high_gradient_percent_per_mm }} % of maximum per mm); the shift is the dose difference there divided by the gradient. MU is only shown for a field when it differs. Click a plan for the full detail and its hand-check sheet. App version {{ app_version }}.</p>
+{% endblock %}

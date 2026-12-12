@@ -24,6 +24,9 @@ ROUNDING_CGY = 0.01 + 1e-9        # export resolution of the dose values
 MAX_LISTED_POINTS = 5000          # points outside tolerance kept for the detail page
 SCATTER_POINTS = 4000
 HIST_BINS = 41
+FIXED_HIST_BINS = 15              # same bins for every plan (in units of the tolerance), so plans can be added up
+FIXED_HIST_SPAN = 3.0             # the bins run from -3 to +3 tolerances; the end bins hold everything beyond
+PROFILE_MAX_POINTS = 600
 
 
 # ---------------------------------------------------------------------------
@@ -158,13 +161,55 @@ def summarize(m, tol):
         "mean_abs_diff_cgy": _f(m.loc[both, "diff_cgy"].abs().mean()) if both.any() else None,
         "percent_within": _f(100.0 * m["within"].mean()),
         "points_outside": int((~m["within"]).sum()),
+        # the reference and new dose at the point of the largest percentage difference
+        "worst_old_cgy": _f(m["old"].iloc[worst_i], 2), "worst_new_cgy": _f(m["new"].iloc[worst_i], 2),
+        "worst_x": _f(m["x_mm"].iloc[worst_i], 2), "worst_y": _f(m["y_mm"].iloc[worst_i], 2),
+        "worst_z": _f(m["z_mm"].iloc[worst_i], 2),
+        "sd_pct": _f(m.loc[both & np.isfinite(m["pct"]), "pct"].std(ddof=1)) if (both & np.isfinite(m["pct"])).sum() > 1 else None,
+        "percent_within_2x": _f(100.0 * ((absd <= 2 * tol + 1e-9) | (m["diff_cgy"].abs() <= ROUNDING_CGY)).mean()),
+        "hist_fixed": fixed_histogram(m["pct"].to_numpy(float), tol),
     }
 
 
-def local_gradient(old_df, col, spacing):
-    """|grad D| (cGy/mm) of the old dose at each of its points, from neighbours on the lattice."""
+def fixed_histogram(pct, tol):
+    """Counts of points by percentage difference in bins that are the same for every plan: 15 bins from -3 to +3
+    tolerances, with bin edges exactly on the tolerance and zero in the middle of the centre bin. A point exactly
+    on an edge is counted in the bin nearer zero. The end bins include everything beyond."""
+    if not tol or len(pct) == 0:
+        return None
+    v = np.nan_to_num(pct / tol, nan=0.0, posinf=1e9, neginf=-1e9)
+    v = np.sign(v) * np.maximum(np.abs(v) - 1e-9, 0.0)
+    span = FIXED_HIST_SPAN
+    edges = np.linspace(-span, span, FIXED_HIST_BINS + 1)
+    counts, _ = np.histogram(np.clip(v, -span + 1e-6, span - 1e-6), bins=edges)
+    return {"tol": tol, "span": span, "counts": [int(c) for c in counts]}
+
+
+def profiles_through(m, point):
+    """Reference and new dose along x, y and z through 'point' (keys in 1/100 mm), for the overlay figure."""
+    kx, ky, kz = point
+    out = {}
+    for axis, key, others in (("x", "kx", (("ky", ky), ("kz", kz))), ("y", "ky", (("kx", kx), ("kz", kz))),
+                              ("z", "kz", (("kx", kx), ("ky", ky)))):
+        line = m[(m[others[0][0]] == others[0][1]) & (m[others[1][0]] == others[1][1])].sort_values(key)
+        if len(line) > PROFILE_MAX_POINTS:
+            line = line.iloc[:: int(math.ceil(len(line) / PROFILE_MAX_POINTS))]
+        out[axis] = {"at_mm": {"x": kx, "y": ky, "z": kz}[axis] / 100.0,
+                     "fixed": ", ".join(f"{k[1]} = {v / 100.0:g} mm" for k, v in others),
+                     "pos": [k / 100.0 for k in line[key]],
+                     "old": [_f(v, 2) for v in line["old"]], "new": [_f(v, 2) for v in line["new"]],
+                     "pct": [_f(v, 3) for v in line["pct"]], "within": [bool(w) for w in line["within"]]}
+    return out
+
+
+def local_gradient(old_df, col, spacing, wanted=None):
+    """|grad D| (cGy/mm) of the reference dose, from neighbours on the lattice.
+
+    Returns {(kx, ky, kz): gradient}. With 'wanted' (a frame with kx, ky, kz) only those points are returned,
+    which keeps memory small on fine grids: the gradient is only shown for the listed points.
+    """
     d = old_df[["kx", "ky", "kz", col]].dropna()
-    if d.empty:
+    if d.empty or (wanted is not None and len(wanted) == 0):
         return {}
     step = int(round(spacing * 100))
     ix = ((d["kx"] - d["kx"].min()) // step).to_numpy()
@@ -175,6 +220,12 @@ def local_gradient(old_df, col, spacing):
         return {}
     grid = np.full(shape, np.nan)
     grid[ix + 1, iy + 1, iz + 1] = d[col].to_numpy(float)
+    if wanted is not None:               # keep only the rows that will be listed
+        pos = pd.Series(np.arange(len(d)), index=pd.MultiIndex.from_arrays([d["kx"], d["ky"], d["kz"]]))
+        want = pd.MultiIndex.from_arrays([wanted["kx"], wanted["ky"], wanted["kz"]]).unique()
+        keep = pos.reindex(want).dropna().astype(int).to_numpy()
+        d = d.iloc[keep]
+        ix, iy, iz = ix[keep], iy[keep], iz[keep]
     g2 = np.zeros(len(d))
     for axis in range(3):
         off = [0, 0, 0]
@@ -188,6 +239,87 @@ def local_gradient(old_df, col, spacing):
         g2 += g * g
     keys = list(zip(d["kx"].to_numpy(), d["ky"].to_numpy(), d["kz"].to_numpy()))
     return dict(zip(keys, np.sqrt(g2)))
+
+
+def gradient_frame(old_df, col, spacing):
+    """kx, ky, kz and the dose gradient (cGy/mm) of the reference dose at every one of its points.
+
+    Per axis the steeper slope to a neighbouring grid point is used. None on huge lattices.
+    """
+    d = old_df[["kx", "ky", "kz", col]].dropna()
+    if d.empty or not spacing:
+        return None
+    step = int(round(spacing * 100))
+    ix = ((d["kx"] - d["kx"].min()) // step).to_numpy()
+    iy = ((d["ky"] - d["ky"].min()) // step).to_numpy()
+    iz = ((d["kz"] - d["kz"].min()) // step).to_numpy()
+    shape = (ix.max() + 3, iy.max() + 3, iz.max() + 3)
+    if np.prod(shape) > 60_000_000:
+        return None
+    grid = np.full(shape, np.nan, dtype=np.float32)
+    grid[ix + 1, iy + 1, iz + 1] = d[col].to_numpy(float)
+    c = grid[ix + 1, iy + 1, iz + 1].astype(float)
+    g2 = np.zeros(len(d))
+    for axis in range(3):
+        off = [0, 0, 0]
+        off[axis] = 1
+        up = grid[ix + 1 + off[0], iy + 1 + off[1], iz + 1 + off[2]].astype(float)
+        dn = grid[ix + 1 - off[0], iy + 1 - off[1], iz + 1 - off[2]].astype(float)
+        # the steeper of the two slopes to the neighbouring grid points: at the shoulder or foot of a
+        # penumbra a central difference would halve the slope and overstate the equivalent shift
+        gu = np.where(np.isnan(up), 0.0, np.abs(up - c) / spacing)
+        gd = np.where(np.isnan(dn), 0.0, np.abs(c - dn) / spacing)
+        g = np.maximum(gu, gd)
+        g2 += g * g
+    return pd.DataFrame({"kx": d["kx"].to_numpy(), "ky": d["ky"].to_numpy(), "kz": d["kz"].to_numpy(),
+                         "grad": np.sqrt(g2)})
+
+
+def gradient_analysis(m, old_df, col, spacing, old_max, settings, detail=True):
+    """How the two calculations agree where the dose changes quickly (penumbra, build-up, edges).
+
+    A point is 'high gradient' when the reference dose changes by at least the set percent of the maximum
+    per mm. There a small sideways shift gives a large dose difference, so the difference is also expressed
+    as the shift that would explain it: |dose difference| / gradient, in mm.
+    """
+    limit_pct = settings.get("high_gradient_percent_per_mm", 2.0)
+    out = {"threshold_percent_per_mm": limit_pct, "spacing_mm": spacing}
+    gf = gradient_frame(old_df, col, spacing) if old_max else None
+    if gf is None:
+        out["available"] = False
+        return out
+    limit = limit_pct / 100.0 * old_max
+    out.update({"available": True, "threshold_cgy_per_mm": _f(limit, 3)})
+    mm = m[m["side"] == "both"].merge(gf, on=["kx", "ky", "kz"], how="left")
+    hg = mm[mm["grad"] >= limit].reset_index(drop=True)
+    out["points"] = len(hg)
+    out["percent_of_points"] = _f(100.0 * len(hg) / len(mm), 2) if len(mm) else None
+    if not len(hg):
+        return out
+    tol = settings["dose_tolerance_percent"]
+    summ = summarize(hg, tol)
+    shift = (hg["diff_cgy"].abs() / hg["grad"]).to_numpy(float)
+    pct_of_max = 100.0 * hg["diff_cgy"].to_numpy(float) / old_max
+    worst_max_i = int(np.abs(pct_of_max).argmax())
+    out.update({
+        "max_signed_pct": summ["max_signed_pct"], "max_signed_diff_cgy": summ["max_signed_diff_cgy"],
+        "mean_abs_pct": summ["mean_abs_pct"], "mean_abs_diff_cgy": summ["mean_abs_diff_cgy"],
+        "points_outside": summ["points_outside"], "percent_within": summ["percent_within"],
+        "points_identical": summ["points_identical"],
+        "max_pct_of_max": _f(pct_of_max[worst_max_i], 3),
+        "max_shift_mm": _f(shift.max(), 3), "mean_shift_mm": _f(shift.mean(), 4),
+        "p95_shift_mm": _f(np.percentile(shift, 95), 3),
+        "points_shift_over_1mm": int((shift > 1.0).sum()),
+        "max_gradient_percent_per_mm": _f(100.0 * hg["grad"].max() / old_max, 2),
+    })
+    if detail:
+        order = np.argsort(-shift, kind="stable")[:15]
+        out["worst_points"] = [{
+            "x": _f(r.x_mm, 2), "y": _f(r.y_mm, 2), "z": _f(r.z_mm, 2), "old": _f(r.old, 2), "new": _f(r.new, 2),
+            "diff_cgy": _f(r.diff_cgy, 3), "pct": _f(r.pct, 3),
+            "gradient_percent_per_mm": _f(100.0 * r.grad / old_max, 2), "shift_mm": _f(abs(r.diff_cgy) / r.grad, 3),
+        } for r in hg.iloc[order].itertuples(index=False)]
+    return out
 
 
 def point_list(rows, grad, old_max, settings):
@@ -271,6 +403,11 @@ def compare_columns(old_df, new_df, old_col, new_col, old_thr, new_thr, old_max,
     m = join_grids(old_df, new_df, old_col, new_col)
     m = point_differences(m, old_thr, new_thr, old_max, tol, settings["difference_mode"])
     result = summarize(m, tol)
+    if len(m):
+        try:
+            result["gradient"] = gradient_analysis(m, old_df, old_col, spacing, old_max, settings, detail=detail)
+        except Exception as e:  # noqa: BLE001 - the main comparison must not fail because of this extra
+            result["gradient"] = {"available": False, "error": str(e)}
     if not detail or len(m) == 0:
         return result, m
 
@@ -288,12 +425,14 @@ def compare_columns(old_df, new_df, old_col, new_col, old_thr, new_thr, old_max,
         bands[band] = summarize(m[sel].reset_index(drop=True), tol) if sel.any() else {"points": 0}
     result["bands"] = bands
 
-    grad = local_gradient(old_df, old_col, spacing)
     order = m["pct"].abs().sort_values(ascending=False).index
-    result["worst_points"] = point_list(m.loc[order[: settings["worst_points_shown"]]], grad, old_max, settings)
+    worst = m.loc[order[: settings["worst_points_shown"]]]
     outside = m[~m["within"]]
     outside = outside.loc[outside["pct"].abs().sort_values(ascending=False).index]
-    result["outside_points"] = point_list(outside.head(MAX_LISTED_POINTS), grad, old_max, settings)
+    listed = outside.head(MAX_LISTED_POINTS)
+    grad = local_gradient(old_df, old_col, spacing, wanted=pd.concat([worst, listed])[["kx", "ky", "kz"]])
+    result["worst_points"] = point_list(worst, grad, old_max, settings)
+    result["outside_points"] = point_list(listed, grad, old_max, settings)
     result["outside_points_truncated"] = bool(len(outside) > MAX_LISTED_POINTS)
     result["histogram"] = histogram(m["pct"].to_numpy(float), tol)
     result["histogram_cgy"] = histogram(m["diff_cgy"].to_numpy(float), ROUNDING_CGY)
@@ -301,6 +440,8 @@ def compare_columns(old_df, new_df, old_col, new_col, old_thr, new_thr, old_max,
     w = m.loc[order[0]]
     result["planes_through"] = {"x": w["x_mm"], "y": w["y_mm"], "z": w["z_mm"]}
     result["planes"] = planes_through(m, (w["kx"], w["ky"], w["kz"]))
+    if len(outside):        # overlay figures only where something is outside tolerance
+        result["profiles"] = profiles_through(m, (w["kx"], w["ky"], w["kz"]))
     return result, m
 
 
@@ -642,7 +783,8 @@ def run_pair(pair, settings_obj=None):
 
     oct_, nct = o.ct_export, n.ct_export
     pair.ct_result = {}
-    if oct_ and nct:
+    from django.conf import settings as dj_settings
+    if oct_ and nct and dj_settings.CT_SECTION:
         problems = comparability_problems(oct_, nct)
         if problems:
             pair.ct_result = {"not_comparable": problems}
@@ -719,8 +861,12 @@ def run_pair(pair, settings_obj=None):
     return pair
 
 
-def run_pairs(pairs):
+def run_pairs(pairs, progress=None):
+    """Compare each pair. 'progress', when given, is called as progress(done, total, note) before each pair."""
     s = QASettings.get()
-    for p in pairs:
+    pairs = list(pairs)
+    for number, p in enumerate(pairs, start=1):
+        if progress:
+            progress(number - 1, len(pairs), f"{p.new.group}: {p.old.plan} and {p.new.plan}")
         with transaction.atomic():
             run_pair(p, s)

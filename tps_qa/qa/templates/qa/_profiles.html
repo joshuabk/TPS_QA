@@ -1,0 +1,3 @@
+{% load qa_extras %}{# Profile overlays through the worst point. Needs: dr, tol #}
+<div class="grid3">{% for axis, prof in dr.profiles.items %}<div><b>Along {{ axis }}</b><br>{% svg_profile prof axis tol %}</div>{% endfor %}</div>
+<p class="muted small">Grey line: reference dose. Blue line: new dose. Underneath, the difference at each point as % of local dose, with the ±{{ tol }} % lines; red points are outside tolerance. The dotted line marks the worst point ({{ dr.planes_through.x }}, {{ dr.planes_through.y }}, {{ dr.planes_through.z }} mm).</p>

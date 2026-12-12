@@ -1,0 +1,134 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}MPPG 5.b section 9 report {{ now|date:"Y-m-d" }}{% endblock %}
+{% block head %}<style>
+  .verdict { border-radius: 6px; padding: 14px 18px; font-size: 16px; font-weight: 600; margin: 14px 0; border: 1px solid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .verdict.pass { color: #1e7f4f; background: #e6f4ec; border-color: #b7dfc8; }
+  .verdict.fail { color: #b4232c; background: #fdecec; border-color: #f1b8bc; }
+  .verdict.review, .verdict.pending { color: #8a5a00; background: #fff4d6; border-color: #f0d68c; }
+  .yes { color: #1e7f4f; font-weight: 700; } .no { color: #b4232c; font-weight: 700; } .part { color: #8a5a00; font-weight: 700; }
+</style>{% endblock %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #16324f;padding-bottom:10px">
+  <div><div class="muted small" style="text-transform:uppercase;letter-spacing:.08em">Medical Physics &middot; TPS routine QA after upgrade</div>
+    <h1>AAPM MPPG 5.b, section 9: recalculation of reference plans</h1>
+    <div class="muted">Prepared {{ now|date:"Y-m-d H:i" }}{% if settings.upgrade_date %} &middot; TPS upgrade completed {{ settings.upgrade_date|date:"Y-m-d H:i" }}{% endif %}</div></div>
+  <div class="noprint"><button onclick="window.print()">Print</button></div>
+</div>
+
+<div class="verdict {{ verdict.0 }}">{{ verdict.1 }}</div>
+<div class="cards">
+  <div class="card"><div class="k">Recalculations compared</div><div class="v">{{ pairs|length }}</div></div>
+  <div class="card"><div class="k">Within tolerance</div><div class="v"><span class="badge pass">{{ n.pass }}</span></div></div>
+  <div class="card"><div class="k">Need review</div><div class="v"><span class="badge review">{{ n.review }}</span></div></div>
+  <div class="card"><div class="k">Outside tolerance</div><div class="v"><span class="badge fail">{{ n.fail }}</span></div></div>
+  <div class="card"><div class="k">Not comparable</div><div class="v"><span class="badge not_comparable">{{ n.not_comparable }}</span></div></div>
+</div>
+{% if not settings.upgrade_date %}<div class="warn">No upgrade date is set, so this report cannot show which calculations were made before and after the upgrade. Enter it in <a href="{% url 'qa:settings' %}">Settings</a>.</div>{% endif %}
+{% if not_upgrade %}<div class="warn"><b>{{ not_upgrade|length }} pair(s) do not compare a before-upgrade calculation with an after-upgrade one</b>, so they are not evidence for this upgrade: {% for p in not_upgrade|slice:":8" %}{{ p.new.group }} / {{ p.new.plan }} ({{ p.upgrade_check }}){% if not forloop.last %}; {% endif %}{% endfor %}{% if not_upgrade|length > 8 %}; and {{ not_upgrade|length|add:"-8" }} more{% endif %}.</div>{% endif %}
+
+<h2>1. What section 9 asks for, and where it stands</h2>
+<table>
+  <thead><tr><th class="l" style="width:34%">Section 9 recommendation</th><th class="l" style="width:12%">Covered here</th><th class="l">Evidence</th></tr></thead>
+  <tbody>
+    <tr><td class="l">Recalculate reference plans after a TPS upgrade and compare with the reference (baseline) calculation. No new measurements are needed.</td>
+      <td class="l">{% if pairs %}<span class="yes">Yes</span>{% else %}<span class="no">No</span>{% endif %}</td>
+      <td class="l">{{ pairs|length }} plan(s) recalculated and compared point by point on the exported dose grid (table 3).</td></tr>
+    <tr><td class="l">Recalculations agree with the reference within 1 %/1 mm.</td>
+      <td class="l">{% if verdict.0 == "pass" %}<span class="yes">Yes</span>{% elif verdict.0 == "fail" %}<span class="no">No</span>{% else %}<span class="part">Review</span>{% endif %}</td>
+      <td class="l">Test applied: every exported dose point within {{ settings.dose_tolerance_percent }} % ({{ settings.get_difference_mode_display|lower }}) at the same position. This is stricter than 1 %/1 mm, because no 1 mm shift is allowed for. {{ n.pass }} of {{ pairs|length }} within tolerance.</td></tr>
+    <tr><td class="l">Photons: representative plans for each configured beam, including IMRT/VMAT. Electrons: sample plans for each energy.</td>
+      <td class="l"><span class="part">Check table 2</span></td>
+      <td class="l">Table 2 lists, for each machine group, the plans recalculated and the beam energies they use. The physicist confirms that this covers every configured beam and technique of each group; the app cannot know which beams are configured.</td></tr>
+    <tr><td class="l">File integrity (checksum) check of the TPS files that affect dose calculation.</td>
+      <td class="l">{% if settings.checksum_note %}<span class="part">Recorded</span>{% else %}<span class="no">Not by this app</span>{% endif %}</td>
+      <td class="l">{% if settings.checksum_note %}{{ settings.checksum_note|linebreaksbr }}{% else %}Done outside this app. Result: ______________________________ (or record it in Settings).{% endif %}</td></tr>
+    <tr><td class="l">Optional further checks: DVH calculation{% if ct_section %}, CT number consistency{% endif %}.</td>
+      <td class="l">{% if ct_total or cs_total %}<span class="yes">Yes</span>{% else %}<span class="part">None</span>{% endif %}</td>
+      <td class="l">DVH metrics (constraint sets): {{ cs_total }} pair(s); {{ cs.pass }} unchanged, {{ cs.review }} changed within tolerance, {{ cs.fail }} outside tolerance.
+        {% if ct_section %}CT numbers: {{ ct_total }} pair(s); {{ ct.pass }} identical, {{ ct.review }} review, {{ ct.fail }} different, {{ ct.not_comparable }} not comparable. Electron density is not exported and is not checked.{% else %}CT numbers and electron density are not checked by this app.{% endif %}</td></tr>
+    <tr><td class="l">Larger deviations may require partial or full recommissioning.</td>
+      <td class="l">{% if n.fail %}<span class="no">Action needed</span>{% else %}<span class="yes">None found</span>{% endif %}</td>
+      <td class="l">{% if n.fail %}See table 4.{% else %}No recalculation is outside tolerance.{% endif %}</td></tr>
+  </tbody>
+</table>
+
+<h2>2. Results by machine group <span class="note">section 9.1; each course group is one group of matched machines</span></h2>
+<table>
+  <thead><tr><th class="l">Machine group (course)</th><th class="l">Linac</th><th class="l">Beam energies in the plans</th><th>Plans compared</th><th>Pass</th><th>Review</th><th>Fail</th><th>Not comparable</th><th>Fields compared</th><th>Fields passed</th><th>Fields failed</th><th class="l">Group result</th></tr></thead>
+  <tbody>{% for g in group_rows %}
+    <tr class="{% if g.status == 'fail' %}bad{% elif g.status == 'review' %}diff{% endif %}"><td class="l"><a href="{% url 'qa:groups' %}?group={{ g.group|urlencode:"" }}"><b>{{ g.group }}</b></a></td><td class="l">{% if g.linac_type or g.machines %}{% if g.linac_type %}<b>{{ g.linac_type }}</b>{% endif %}{% if g.machines %}{% if g.linac_type %}<br>{% endif %}<span class="muted small">{{ g.machines|join:", " }}</span>{% endif %}{% else %}—{% endif %}</td><td class="l">{{ g.energies|join:", "|default:"—" }}</td>
+      <td>{{ g.total }}</td><td>{{ g.n.pass }}</td><td>{{ g.n.review|add:g.n.pending }}</td><td>{{ g.n.fail }}</td><td>{{ g.n.not_comparable }}</td>
+      <td>{{ g.fields }}</td><td>{{ g.fields_pass }}</td><td>{{ g.fields_fail }}</td>
+      <td class="l"><span class="badge {{ g.status }}">{{ g.label }}</span></td></tr>
+  {% empty %}<tr><td class="l" colspan="12">No plans in this import yet.</td></tr>{% endfor %}</tbody>
+</table>
+<h3>Plans by machine group</h3>
+{% include "qa/_matrix.html" with tol=settings.dose_tolerance_percent %}
+<p class="muted small">Every plan and every field for each group is on the <a href="{% url 'qa:groups' %}">Machine groups</a> page.</p>
+
+<h2>3. Every recalculation</h2>
+<table>
+  <thead><tr><th class="l">Course / plan</th><th class="l">Energies</th><th class="l">Reference calculated</th><th class="l">New calculated</th>
+    <th>Points</th><th>Largest difference</th><th>Points outside {{ settings.dose_tolerance_percent }} %</th><th>Points within {{ settings.dose_tolerance_percent }} %</th><th>Points within {{ double_tol }} %</th><th class="l">Result</th></tr></thead>
+  <tbody>{% for p in pairs %}{% with dr=p.dose_result %}
+    <tr class="{% if p.dose_status_shown == 'fail' %}bad{% elif p.dose_status_shown == 'review' or p.dose_status_shown == 'not_comparable' %}diff{% endif %}">
+      <td class="l">{{ p.new.group }}<br>{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}</td>
+      <td class="l">{{ p.new.energies|join:", "|default:"—" }}</td>
+      <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.old.upgrade_side %}<br><span class="tag {{ p.old.upgrade_side }}">{{ p.old.upgrade_side }} upgrade</span>{% endif %}</td>
+      <td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.new.upgrade_side %}<br><span class="tag {{ p.new.upgrade_side }}">{{ p.new.upgrade_side }} upgrade</span>{% endif %}</td>
+      <td>{{ dr.points|default:"—" }}</td>
+      <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }}<br><span class="muted">{{ dr.max_signed_diff_cgy|cgy }}</span>{% else %}—{% endif %}</td>
+      <td>{% if dr.points %}{{ dr.points_outside }}{% else %}—{% endif %}</td>
+      <td>{% if dr.points %}{{ dr.percent_within|apct }}{% else %}—{% endif %}</td><td>{% if dr.percent_within_2x is not None %}{{ dr.percent_within_2x|apct }}{% else %}—{% endif %}</td>
+      <td class="l"><span class="badge {{ p.dose_status_shown }}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</span></td></tr>
+  {% endwith %}{% empty %}<tr><td class="l" colspan="10">No recalculated plans yet.</td></tr>{% endfor %}</tbody>
+</table>
+{% if hist %}<h3>All dose points of all {{ hist.plans }} plan(s)</h3>
+<div style="max-width:580px">{% svg_fixed_histogram hist %}</div>
+<p class="muted small">Each bar is the share of exported dose points with that difference. The dashed lines are the ±{{ settings.dose_tolerance_percent }} % tolerance. A single stray point and a shift of the whole distribution look different here even when both fail.</p>{% endif %}
+<p class="muted small">The “within {{ double_tol }} %” column is for information only: it shows whether a failure is a few points just over the limit or something larger. Differences are new − reference. The calculation time is the latest dose calculation in Eclipse's calculation logs; where the logs give none, it is the time in the export.</p>
+
+<h2>4. Items needing attention</h2>
+{% if problems %}<table>
+  <thead><tr><th class="l">Course / plan</th><th class="l">Result</th><th class="l">Why</th></tr></thead>
+  <tbody>{% for p in problems %}<tr class="{% if p.dose_status_shown == 'fail' %}bad{% else %}diff{% endif %}"><td class="l">{{ p.new.group }} / {{ p.new.plan }}</td>
+    <td class="l"><span class="badge {{ p.dose_status_shown }}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</span></td>
+    <td class="l"><ul class="reasons">{% for r in p.dose_reasons_shown %}<li>{{ r|refword }}</li>{% empty %}<li>See the pair's page.</li>{% endfor %}</ul></td></tr>{% endfor %}</tbody>
+</table>
+{% for p in problems %}{% if p.field_rows %}
+<h3>{{ p.new.group }} / {{ p.new.plan }}: result for each field</h3>
+{% include "qa/_field_table.html" with rows=p.field_rows dr=p.dose_result tol=settings.dose_tolerance_percent %}
+{% endif %}{% endfor %}
+{% else %}<p>None. Every recalculation is within tolerance with nothing flagged for review.</p>{% endif %}
+
+<h2>5. Software versions</h2>
+<table>
+  <thead><tr><th class="l"></th><th class="l">Eclipse version</th><th class="l">Algorithm builds in the calculation logs</th></tr></thead>
+  <tbody>{% for v, b in old_versions %}<tr><td class="l">Reference calculations</td><td class="l">{{ v }}</td><td class="l small">{{ b|join:", "|default:"—" }}</td></tr>{% endfor %}
+  {% for v, b in new_versions %}<tr><td class="l">New calculations</td><td class="l">{{ v }}</td><td class="l small">{{ b|join:", "|default:"—" }}</td></tr>{% endfor %}</tbody>
+</table>
+
+<h2>6. Limits of this record</h2>
+<ul>
+  <li>It covers the recalculate-and-compare part of section 9. The checksum check and the choice of reference plans are the physicist's to confirm (table 1).</li>
+  <li>Doses are compared on the exported grid, not at every calculation voxel.</li>
+  <li>{% if ct_section %}Electron density is not in the exports. CT numbers, imaging device and assigned CT numbers are compared instead.{% else %}CT numbers and electron density are not checked here. The imaging device and assigned CT numbers of each plan are compared as plan inputs.{% endif %}</li>
+  <li>Full detail for every pair, with hand-check points and file fingerprints, is in the app (version {{ app_version }}).</li>
+</ul>
+
+{% if figures %}<h2>Appendix: figures for plans outside tolerance</h2>
+<p class="muted small">Only plans with points outside tolerance get a figure, so a passing report stays short.</p>
+{% for p in figures %}<h3><a href="{% url 'qa:pair' p.pk %}">{{ p.new.group }} / {{ p.new.plan }}</a> <span class="muted small">{{ p.dose_result.points_outside }} point(s) outside tolerance, largest {{ p.dose_result.max_signed_pct|pct }} / {{ p.dose_result.max_signed_diff_cgy|cgy }}</span></h3>
+{% include "qa/_profiles.html" with dr=p.dose_result tol=settings.dose_tolerance_percent %}
+{% endfor %}{% endif %}
+
+<h2>Physicist review and sign-off</h2>
+<table style="margin-top:12px"><tbody>
+  <tr><td class="l" style="width:22%;border:0">Physicist</td><td class="l" style="border-bottom:1px solid #1a2332;height:34px"></td><td class="l" style="width:8%;border:0">Date</td><td class="l" style="width:22%;border-bottom:1px solid #1a2332"></td></tr>
+  <tr><td class="l" style="border:0">Signature</td><td class="l" style="border-bottom:1px solid #1a2332;height:34px"></td><td style="border:0"></td><td style="border:0"></td></tr>
+  <tr><td class="l" style="border:0">Comments</td><td class="l" colspan="3" style="border-bottom:1px solid #1a2332;height:50px"></td></tr>
+</tbody></table>
+{% if signoffs %}<p class="small muted">Sign-offs recorded in the app: {% for so in signoffs %}{{ so.physicist }}, {{ so.signed_on|date:"Y-m-d" }}{% if not forloop.last %}; {% endif %}{% endfor %}.</p>{% endif %}
+<p class="noprint small"><a href="{% url 'qa:report' %}">Record a sign-off, or open the detailed QA report</a></p>
+{% endblock %}

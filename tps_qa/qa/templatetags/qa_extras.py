@@ -84,3 +84,13 @@ def svg_scatter(points, tol, mode_label, which=1, unit="%"):
 @register.simple_tag
 def svg_plane(plane, tol, marker, key="pct", unit="%"):
     return mark_safe(svg.plane_map(plane, tol, marker, key, unit))
+
+
+@register.simple_tag
+def svg_fixed_histogram(hist):
+    return mark_safe(svg.fixed_histogram(hist or {}))
+
+
+@register.simple_tag
+def svg_profile(prof, axis, tol):
+    return mark_safe(svg.profile(prof or {}, axis, tol))

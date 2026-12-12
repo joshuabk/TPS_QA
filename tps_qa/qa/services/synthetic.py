@@ -92,6 +92,7 @@ def common_json(p, exported, export_type, fields_mu, eclipse_version):
     for fid, _, _, _ in p.fields:
         logs.append({"field": fid, "category": "Dose", "lines": [
             f"Information: Service: {p.photon_model.split('_')[0]}.FieldVolumeDose.{p.build}.synthetic",
+            f"Information: Machine name: SYN_LINAC_{p.group[-1]}",
             f"Information: Client time {p.log_time}-05:00 (ISO8601)"]})
     cp = None
     if p.counterpart:

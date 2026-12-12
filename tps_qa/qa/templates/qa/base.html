@@ -32,7 +32,10 @@
   th.l, td.l { text-align: left; }
   tbody td { padding: 6px 9px; text-align: right; border-bottom: 1px solid #e9edf2; vertical-align: top; }
   tbody tr.diff td { background: #fff6e0; }
-  tbody tr.bad td { background: #fdf3f3; }
+  tbody tr.bad td, tfoot tr.bad td, tfoot tr.bad th { background: #fdf3f3; }
+  tfoot th, tfoot td { border-top: 2px solid #c9d1da; }
+  td.cellok { background: #eef7f1; } td.cellbad { background: #fdecec; } td.cellrev { background: #fff8e1; }
+  td.cellok, td.cellbad, td.cellrev { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   tr.grouprow td { background: #f0f3f7; font-weight: 700; color: #16324f; text-align: left; }
   .badge { display: inline-block; min-width: 92px; text-align: center; padding: 2px 8px; border-radius: 4px; font-size: 11.5px;
            font-weight: 600; border: 1px solid; white-space: nowrap; }
@@ -41,6 +44,20 @@
   .badge.review { color: #8a5a00; background: #fff4d6; border-color: #f0d68c; }
   .badge.not_comparable, .badge.pending { color: #4a5568; background: #eef1f5; border-color: #cfd6de; }
   .met { color: #1e7f4f; font-weight: 600; } .notmet { color: #b4232c; font-weight: 600; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 3px; font-size: 10.5px; font-weight: 600; border: 1px solid; white-space: nowrap; }
+  .tag.before { color: #5a4a8a; background: #efeafa; border-color: #cfc3ee; }
+  .tag.after { color: #0f6674; background: #e2f4f6; border-color: #a9dbe1; }
+  #busy { display: none; position: fixed; inset: 0; background: rgba(238,241,245,.85); z-index: 50; align-items: center; justify-content: center; }
+  #busy .box { background: #fff; border: 1px solid #d9dee5; border-radius: 8px; padding: 22px 30px; text-align: center; font-size: 15px; box-shadow: 0 4px 18px rgba(0,0,0,.12); }
+  .spinner { width: 28px; height: 28px; border: 4px solid #d9dee5; border-top-color: #16324f; border-radius: 50%; margin: 0 auto 10px; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .bar { height: 18px; background: #e8eef5; border-radius: 9px; overflow: hidden; margin: 8px 0; }
+  .bar > div { height: 100%; background: #1f6fb2; width: 0; transition: width .4s; }
+  .analysisbar { background: #dfe7f0; border-bottom: 1px solid #c9d3df; padding: 6px 24px; font-size: 12.5px; }
+  .analysisbar select { max-width: 520px; }
+  tr.fieldrow td { font-size: 12px; padding-top: 3px; padding-bottom: 3px; color: #37414f; }
+  tr.fieldrow td:first-child { padding-left: 30px; }
+  tr.planrow td { font-weight: 600; border-top: 2px solid #d9dee5; }
   .cards { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
   .card { border: 1px solid #d9dee5; border-radius: 6px; padding: 10px 14px; min-width: 150px; flex: 1; }
   .card .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: #7b8794; }
@@ -80,18 +97,39 @@
   <span class="title">TPS QA &middot; recalculation comparison</span>
   <a href="{% url 'qa:overview' %}" class="{% if section == 'dose' %}on{% endif %}">Dose grids</a>
   <a href="{% url 'qa:constraints' %}" class="{% if section == 'constraints' %}on{% endif %}">Constraints</a>
-  <a href="{% url 'qa:ct' %}" class="{% if section == 'ct' %}on{% endif %}">CT numbers</a>
+  {% if ct_section %}<a href="{% url 'qa:ct' %}" class="{% if section == 'ct' %}on{% endif %}">CT numbers</a>{% endif %}
   <a href="{% url 'qa:import' %}">Import</a>
   <a href="{% url 'qa:exports' %}">Exports</a>
   <a href="{% url 'qa:manual_pair' %}">Pair by hand</a>
+  <a href="{% url 'qa:groups' %}" class="{% if section == 'groups' %}on{% endif %}">Machine groups</a>
+  <a href="{% url 'qa:mppg' %}" class="{% if section == 'mppg' %}on{% endif %}">MPPG 5.b</a>
   <a href="{% url 'qa:report' %}">QA report</a>
-  <a href="{% url 'qa:summary_csv' %}">Summary CSV</a>
+  <a href="{% url 'qa:summary_csv' %}">CSV</a>
   <a href="{% url 'qa:audit' %}">Audit trail</a>
   <a href="{% url 'qa:settings' %}">Settings</a>
 </div>
+{% if analyses %}<div class="analysisbar noprint">
+  <form method="post" action="{% url 'qa:select_analysis' %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}">
+    <b>Showing import:</b>
+    <select name="folder" onchange="this.form.submit()">{% for a in analyses %}<option value="{{ a.folder }}"{% if a.folder == current_folder %} selected{% endif %}>{{ a.name }} &nbsp;({{ a.plans }} plans, {{ a.pairs }} pairs{% if a.last_import %}, imported {{ a.last_import|date:"Y-m-d H:i" }}{% endif %})</option>{% endfor %}</select>
+    <noscript><button class="light" type="submit">Show</button></noscript>
+    <span class="muted small mono">{{ current_folder }}</span>
+    <a class="small" href="{% url 'qa:import' %}">manage imports</a>
+  </form></div>{% endif %}
 <div class="page">
   {% for m in messages %}<div class="msg noprint">{{ m }}</div>{% endfor %}
   {% block content %}{% endblock %}
 </div>
+<div id="busy"><div class="box"><div class="spinner"></div><div id="busytext">Working, please wait…</div><div class="muted small">Do not close this window.</div></div></div>
+<script>
+  // any form marked data-busy shows a "working" panel while the server is busy
+  document.querySelectorAll("form[data-busy]").forEach(function (f) {
+    f.addEventListener("submit", function () {
+      document.getElementById("busytext").textContent = f.getAttribute("data-busy") || "Working, please wait…";
+      document.getElementById("busy").style.display = "flex";
+    });
+  });
+  window.addEventListener("pageshow", function () { document.getElementById("busy").style.display = "none"; });
+</script>
 </body>
 </html>

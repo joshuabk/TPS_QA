@@ -108,7 +108,7 @@ def parse_calculation_logs(logs):
     return sorted(builds), latest
 
 
-def _plan_export_for(j):
+def _plan_export_for(j, folder=""):
     patient = j.get("patient") or {}
     ss = j.get("structureSet") or {}
     image = j.get("image") or {}
@@ -116,7 +116,7 @@ def _plan_export_for(j):
     cp = j.get("counterpart") or {}
     builds, log_time = parse_calculation_logs(j.get("calculationLogs"))
 
-    key = dict(patient_id=s(patient.get("id")), group=s(j.get("group")), plan=s(j.get("plan")),
+    key = dict(folder=folder, patient_id=s(patient.get("id")), group=s(j.get("group")), plan=s(j.get("plan")),
                plan_uid=s(j.get("planUid")), exported=parse_time(j.get("exported")))
     values = dict(
         patient_name=s(patient.get("name")),
@@ -195,7 +195,7 @@ def import_one(path, run, folder):
     with transaction.atomic():
         if existing:     # the JSON changed since the last import: replace it
             existing.delete()
-        pe = _plan_export_for(j)
+        pe = _plan_export_for(j, os.path.dirname(os.path.abspath(path)))
         grid = j.get("grid") or {}
         cset = j.get("constraintSet") or {}
         fsc = grid.get("fieldSumCheck") or {}
@@ -218,10 +218,13 @@ def import_one(path, run, folder):
     return "imported"
 
 
-def import_folder(folder):
-    """Import every JSON in 'folder' (not its sub-folders). Returns the ImportRun."""
+def import_folder(folder, run=None, progress=None):
+    """Import every JSON in 'folder' (not its sub-folders). Returns the ImportRun.
+
+    'progress', when given, is called as progress(done, total, note) after each file.
+    """
     folder = os.path.abspath(folder)
-    run = ImportRun.objects.create(folder=folder)
+    run = run or ImportRun.objects.create(folder=folder)
     problems = []
     if not os.path.isdir(folder):
         run.problems = [{"file": folder, "problem": "folder not found or not readable"}]
@@ -230,7 +233,9 @@ def import_folder(folder):
         return run
     names = sorted(n for n in os.listdir(folder) if n.lower().endswith(".json"))
     run.json_found = len(names)
-    for name in names:
+    for number, name in enumerate(names, start=1):
+        if progress:
+            progress(number - 1, len(names), name)
         path = os.path.join(folder, name)
         try:
             result = import_one(path, run, folder)

@@ -33,7 +33,9 @@ if not SECRET_KEY:
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('TPSQA_DEBUG', '0') == '1'
 
-ALLOWED_HOSTS = ['localhost', '127.0.0.1'] + [h for h in os.environ.get('TPSQA_HOSTS', '').split(',') if h]
+# Any host name or address may be used to reach the app (requested). The app has no login, so who can reach it
+# is decided by the address the server listens on (see "Start TPS QA.bat") and by the network, not by this line.
+ALLOWED_HOSTS = ['*']
 
 
 # Application definition
@@ -70,6 +72,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "qa.views.analysis_context",
             ],
         },
     },
@@ -132,3 +135,12 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 STATIC_ROOT = BASE_DIR / "staticfiles"
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 10000
+
+# The CT numbers section (CT grid comparison, its pages and its lines in the reports). Switched off on request:
+# the exports carry CT numbers, not electron density. Set to True to bring the section back unchanged.
+CT_SECTION = False
+
+# Server mode: the app is started with "Start TPS QA server.bat" (serve.py) on a server and opened from other
+# computers. The Windows folder window would open on the server's screen, where nobody sees it, so the Import
+# page asks for the folder path instead.
+SERVER_MODE = os.environ.get("TPSQA_SERVER", "0") == "1"

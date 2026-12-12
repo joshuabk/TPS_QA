@@ -18,12 +18,12 @@
   <li>Pass rule: <b>{{ settings.get_pass_rule_display|lower }}</b>{% if settings.pass_rule == "fraction" %} ({{ settings.pass_fraction_percent }} %){% endif %}. Every point outside tolerance is listed on the pair's detail page.</li>
   <li>Dose points are compared on the exported lattice; differences of 0.01 cGy or less (the export rounding) count as agreement. A point exported in only one file is compared against the other file's dose threshold.</li>
   <li>Inputs compared before dose: MU per field and total, calculation options, normalization, imaging device, assigned CT numbers, image and structure set, Eclipse version, algorithm builds and calculation times from the calculation logs.</li>
-  <li>CT numbers on the same image must be identical. The dose or volume value found for each constraint must agree between the two plans within the same tolerance (percent of the reference value).</li>
+  <li>{% if ct_section %}CT numbers on the same image must be identical. {% endif %}The dose or volume value found for each constraint must agree between the two plans within the same tolerance (percent of the reference value).</li>
   <li>The {% for v in eclipse_versions %}{{ v|default:"(blank)" }}{% if not forloop.last %}, {% endif %}{% endfor %} Eclipse version(s) appear in these exports.</li>
 </ul>
 {% if mixed_settings %}<div class="warn">Some pairs were compared with different settings. Use “Compare all again” on the overview before signing.</div>{% endif %}
 
-<h2>Summary <span class="note">status combines the dose grid, the CT numbers and the constraint set</span></h2>
+<h2>Summary <span class="note">status combines the dose grid{% if ct_section %}, the CT numbers{% endif %} and the constraint set</span></h2>
 <div class="cards">{% for label, status, n in counts %}<div class="card"><div class="k">{{ label }}</div><div class="v">{{ n }}</div></div>{% endfor %}</div>
 {% with printable=1 %}{% include "qa/_pair_rows.html" %}{% endwith %}
 
@@ -38,7 +38,7 @@
 </table>
 <p class="small muted">Every constraint for every pair, reference and new side by side, is in the app's Constraints section.</p>
 
-<h2>CT numbers and density inputs</h2>
+{% if ct_section %}<h2>CT numbers and density inputs</h2>
 <table>
   <thead><tr><th class="l">Group / plans</th><th class="l">Image</th><th class="l">Imaging device</th><th class="l">Status</th><th>Points compared</th><th>CT numbers that differ</th><th>Largest difference (HU)</th></tr></thead>
   <tbody>{% for p in pairs %}{% if p.ct_result %}{% with c=p.ct_result %}
@@ -49,6 +49,7 @@
 </table>
 <p class="small muted">Electron density is not read from Eclipse by the export script. Unchanged CT numbers, imaging device and assigned CT numbers are the evidence that the density input is unchanged.</p>
 
+{% endif %}
 <h2>Traceability</h2>
 <p class="small">App version {{ app_version }}. Export script: {{ scripts|join:", " }}. Each pair has a hand-check sheet in the app with the points checked against Eclipse, the lines of the files they came from, and the arithmetic written out. The files compared, with their fingerprints (first 16 characters of the SHA-256; the full value is on the hand-check sheet):</p>
 <table><thead><tr><th class="l">Group / plan</th><th class="l">Reference file</th><th class="l">New file</th><th>Points re-calculated independently</th><th>Eclipse readings recorded</th></tr></thead><tbody>

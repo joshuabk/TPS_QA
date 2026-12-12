@@ -4,6 +4,6 @@
 <h1>Settings</h1>
 <p>Every comparison stores the settings it used. After a change, use “Compare all again” so all results use the new values.</p>
 {% if stale %}<div class="warn">{{ stale }} pair(s) were compared with different settings.
-  <form class="inline" method="post" action="{% url 'qa:recompare_all' %}">{% csrf_token %}<button type="submit">Compare all again</button></form></div>{% endif %}
+  <form class="inline" method="post" action="{% url 'qa:recompare_all' %}" data-busy="Comparing all pairs again. This can take several minutes…">{% csrf_token %}<button type="submit">Compare all again</button></form></div>{% endif %}
 <form method="post" class="form">{% csrf_token %}{{ form.as_p }}<button type="submit">Save settings</button></form>
 {% endblock %}

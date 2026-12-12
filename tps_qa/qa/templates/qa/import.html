@@ -7,28 +7,77 @@
 comparisons. Files already imported are skipped, so you can import the same folder again after each export.</p>
 
 {% if picker_error %}<div class="err">{{ picker_error }}</div>{% endif %}
-{% if run %}
+{% if run and run.running %}
+<div class="msg" id="progress" data-url="{% url 'qa:import_status' run.pk %}" data-done="{% url 'qa:import' %}?run={{ run.pk }}">
+  <b>Importing {{ run.folder }}</b>
+  <div style="display:flex;align-items:center;gap:10px;margin-top:6px"><div class="spinner" style="margin:0;width:20px;height:20px;border-width:3px"></div>
+    <div><span id="pstage">Starting…</span> <span id="pcount" class="muted"></span></div></div>
+  <div class="bar"><div id="pbar"></div></div>
+  <div class="muted small mono" id="pnote" style="word-break:break-all">&nbsp;</div>
+  <div class="muted small">The import keeps running if you look at other pages. A large export folder can take several minutes. Keep the black app window open.</div>
+</div>
+<script>
+(function () {
+  var box = document.getElementById("progress");
+  function poll() {
+    fetch(box.dataset.url, {cache: "no-store"}).then(function (r) { return r.json(); }).then(function (d) {
+      document.getElementById("pstage").textContent = d.stage_text || "Working";
+      document.getElementById("pcount").textContent = d.total ? "(" + d.done + " of " + d.total + ")" : "";
+      document.getElementById("pbar").style.width = (d.total ? d.percent : 3) + "%";
+      document.getElementById("pnote").textContent = d.note || "\u00a0";
+      if (d.running) { setTimeout(poll, 1000); } else { window.location = box.dataset.done; }
+    }).catch(function () { setTimeout(poll, 3000); });
+  }
+  poll();
+})();
+</script>
+{% elif run and run.stage == "failed" %}
+<div class="err"><b>The import of {{ run.folder }} stopped with an error.</b><br><span class="mono">{{ run.error }}</span><br>
+  Files read before the error are kept. You can press Import again; files already imported are skipped.</div>
+{% elif run %}
+
 <div class="msg">
-<b>Imported {{ run.folder }}</b>: {{ run.json_found }} JSON file(s) found, {{ run.imported }} imported, {{ run.already_known }} already known;
-{{ run.pairs_created }} new pair(s) created and compared. <a href="{% url 'qa:overview' %}">Go to the overview</a>.
+<b>Imported {{ run.folder }}</b>: {{ run.json_found }} export file(s) found, {{ run.imported }} imported, {{ run.already_known }} already known;
+{{ run.pairs_created }} new pair(s) of reference and new plans were found in this folder and compared. <a href="{% url 'qa:overview' %}">Go to the overview</a>.
 {% if not run.json_found and not run.problems %}<div class="warn">There are no export (.json) files in that folder. Choose the folder that holds the files themselves, not the one above it.</div>{% endif %}
 {% if run.problems %}<div class="warn"><b>{{ run.problems|length }} problem(s):</b>
   <ul class="reasons">{% for p in run.problems %}<li><span class="mono">{{ p.file }}</span>: {{ p.problem }}</li>{% endfor %}</ul></div>{% endif %}
 </div>
 {% endif %}
 
-<form method="post" style="margin:16px 0">{% csrf_token %}<input type="hidden" name="action" value="choose">
+{% if server_mode %}
+<form method="post" style="margin:16px 0">{% csrf_token %}
+  <label><b>Export folder, as the server sees it</b><br><input type="text" name="folder" size="80" value="{{ last_folder }}" placeholder="for example \\fileserver\Physics\TPS_Reports"></label>
+  <button type="submit" style="font-size:15px;padding:7px 18px">Import</button><br>
+  <span class="muted small">The app runs on a server, so it reads the folder from the server, not from your computer. Give a network path the server can open (starting with \\), or a folder on the server itself. A drive letter mapped only on your computer will not work.</span>
+</form>
+{% else %}
+<form method="post" style="margin:16px 0" data-busy="Waiting for you to choose a folder. Look for the folder window on the taskbar…">{% csrf_token %}<input type="hidden" name="action" value="choose">
   <button type="submit" style="font-size:15px;padding:9px 20px">Choose folder and import…</button>
-  <span class="muted small">A folder window opens. If you don't see it, look for it on the taskbar. A large folder can take a minute.</span>
+  <span class="muted small">A folder window opens. If you don't see it, look for it on the taskbar. A progress bar then shows the import.</span>
 </form>
 {% if last_folder %}<p class="muted small">Last folder: <span class="mono">{{ last_folder }}</span></p>{% endif %}
 <details style="margin-top:6px" {% if picker_error %}open{% endif %}><summary>Or paste a folder path</summary>
   <form method="post" style="margin-top:6px">{% csrf_token %}<input type="text" name="folder" size="70" value="{{ last_folder }}"> <button class="light" type="submit">Import</button></form>
 </details>
 
-<h2>Earlier imports</h2>
-<table><thead><tr><th class="l">When</th><th class="l">Folder</th><th>JSON found</th><th>Imported</th><th>Known</th><th>New pairs</th><th>Problems</th><th class="l"></th></tr></thead>
-<tbody>{% for r in runs %}<tr><td class="l">{{ r.started|date:"Y-m-d H:i" }}</td><td class="l mono">{{ r.folder }}</td><td>{{ r.json_found }}</td><td>{{ r.imported }}</td><td>{{ r.already_known }}</td><td>{{ r.pairs_created }}</td><td>{{ r.problems|length }}</td>
-  <td class="l"><form class="inline" method="post">{% csrf_token %}<input type="hidden" name="folder" value="{{ r.folder }}"><button class="light" type="submit">Import again</button></form></td></tr>
-{% empty %}<tr><td class="l" colspan="8">None yet.</td></tr>{% endfor %}</tbody></table>
+{% endif %}
+
+{% if run and run.running %}<p class="muted">Wait for the running import to finish before starting another.</p>{% endif %}
+<h2>Imports in the app <span class="note">each export folder is its own, separate analysis</span></h2>
+<table><thead><tr><th class="l">Export folder</th><th class="l">Last imported</th><th>Plans</th><th>Pairs</th><th class="l"></th></tr></thead>
+<tbody>{% for a in analyses %}<tr class="{% if a.folder == current_folder %}diff{% endif %}"><td class="l mono small" style="word-break:break-all">{{ a.folder }}{% if a.folder == current_folder %} <span class="badge review" style="min-width:0">showing now</span>{% endif %}</td>
+  <td class="l nowrap">{{ a.last_import|date:"Y-m-d H:i"|default:"—" }}</td><td>{{ a.plans }}</td><td>{{ a.pairs }}</td>
+  <td class="l nowrap">
+    <form class="inline" method="post" action="{% url 'qa:select_analysis' %}">{% csrf_token %}<input type="hidden" name="folder" value="{{ a.folder }}"><input type="hidden" name="next" value="/"><button class="light" type="submit">Show</button></form>
+    <form class="inline" method="post">{% csrf_token %}<input type="hidden" name="folder" value="{{ a.folder }}"><button class="light" type="submit">Import again</button></form>
+    <a class="btn light" style="color:#b4232c" href="{% url 'qa:delete_analysis' %}?folder={{ a.folder|urlencode:"" }}">Delete…</a></td></tr>
+{% empty %}<tr><td class="l" colspan="5">Nothing imported yet.</td></tr>{% endfor %}</tbody></table>
+<p class="muted small">Plans are only paired with other plans from the same folder. Deleting an import removes it from the app only; the export files stay where they are.</p>
+
+<h2>Import log</h2>
+<table><thead><tr><th class="l">When</th><th class="l">Folder</th><th>Files found</th><th>Newly read</th><th>Already in the app</th><th>New pairs</th><th>Problems</th></tr></thead>
+<tbody>{% for r in runs %}<tr><td class="l">{{ r.started|date:"Y-m-d H:i" }}{% if r.running %} <span class="badge review">running</span>{% elif r.stage == "failed" %} <span class="badge fail">error</span>{% endif %}</td><td class="l mono small">{{ r.folder }}</td><td>{{ r.json_found }}</td><td>{{ r.imported }}</td><td>{{ r.already_known }}</td><td>{{ r.pairs_created }}</td><td>{{ r.problems|length }}</td></tr>
+{% empty %}<tr><td class="l" colspan="7">None yet.</td></tr>{% endfor %}</tbody></table>
+<p class="muted small">“New pairs” is how many reference/new plan pairs that import added. Importing a folder a second time reads only files that are new, so it shows 0 new pairs when nothing was added.</p>
 {% endblock %}

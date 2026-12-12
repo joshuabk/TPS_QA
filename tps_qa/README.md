@@ -53,6 +53,23 @@ There is nothing to type. Without internet on the workstation: on an internet co
 
 The app only listens on this computer (127.0.0.1), so nobody else on the network can open it. It has no log-in.
 
+## Running it on a server (hospital network, port 2010)
+
+Double-click **Start TPS QA server.bat** on the server instead of *Start TPS QA.bat*. It serves the app to the
+network on port 2010 with the Waitress web server (not Django's development server). Other computers open
+`http://<server name>:2010/`. To use another port, change the number near the top of that bat file.
+
+- The server's firewall must allow incoming connections on TCP port 2010. Ask IT to open it.
+- On the Import page you type the export folder as the **server** sees it (a network path such as
+  `\\fileserver\Physics\TPS_Reports`), because the folder window cannot be shown on your screen from a server.
+  The account that runs the app on the server needs read access to that folder.
+- The app has no log-in, and the database holds patient names and IDs. Everyone who can reach the server on
+  port 2010 can see them. Keep it on the clinical network only.
+- The app stops when the window is closed or the server restarts. To keep it running without anyone logged in,
+  ask IT to run `Start TPS QA server.bat` as a scheduled task "at startup" or as a Windows service.
+- Run only one copy at a time against the same database.
+- On Linux: `python -m venv .venv; .venv/bin/pip install -r requirements.txt; .venv/bin/python manage.py migrate; .venv/bin/python serve.py`.
+
 If you prefer, importing from the command line does the same as the Import page:
 ```
 .venv\Scripts\python manage.py import_exports "Y:\Physics\TPS_Reports"

@@ -1,19 +1,25 @@
 import csv
+import re
+import sys
+import threading
+import time
 from datetime import date
 import os
 from collections import OrderedDict
 
+from django.conf import settings
 from django.contrib import messages
 from django.db.models import Prefetch
 from django.db.models import Q
-from django.http import FileResponse, Http404, HttpResponse
+from django.db import connection, transaction
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .forms import ManualPairForm, SettingsForm, SignOffForm
 from . import APP_VERSION
-from .models import AuditEntry, Export, HandCheck, ImportRun, Pair, PlanExport, QASettings, SignOff
+from .models import linac_type_from_name, AuditEntry, Export, MachineGroupLabel, HandCheck, ImportRun, Pair, PlanExport, QASettings, SignOff
 from .services import audit, compare, pairing
 from .services import folders
 from .services.importer import import_folder
@@ -21,8 +27,94 @@ from .services.importer import import_folder
 STATUS_ORDER = {Pair.FAIL: 0, Pair.REVIEW: 1, Pair.NOT_COMPARABLE: 2, Pair.PENDING: 3, Pair.PASS: 4}
 
 
+def analyses():
+    """Every imported export folder (each is its own analysis), newest import first."""
+    out = OrderedDict()
+    for r in ImportRun.objects.order_by("-started"):
+        out.setdefault(r.folder, {"folder": r.folder, "last_import": r.started, "name": _short_folder(r.folder)})
+    counts = {}
+    for f in PlanExport.objects.values_list("folder", flat=True):
+        counts[f] = counts.get(f, 0) + 1
+    for f, n in counts.items():
+        out.setdefault(f, {"folder": f, "last_import": None, "name": _short_folder(f)})
+    pair_counts = {}
+    for f in Pair.objects.values_list("new__folder", flat=True):
+        pair_counts[f] = pair_counts.get(f, 0) + 1
+    for f, a in out.items():
+        a["plans"] = counts.get(f, 0)
+        a["pairs"] = pair_counts.get(f, 0)
+    return [a for a in out.values() if a["plans"]]
+
+
+def _short_folder(folder):
+    parts = [p for p in folder.replace("\\", "/").split("/") if p]
+    return "/".join(parts[-2:]) if parts else folder
+
+
+def current_folder():
+    """The import the pages show. Falls back to the newest import that has plans."""
+    s = QASettings.get()
+    if s.current_folder and PlanExport.objects.filter(folder=s.current_folder).exists():
+        return s.current_folder
+    for a in analyses():
+        s.current_folder = a["folder"]
+        s.save(update_fields=["current_folder"])
+        return a["folder"]
+    return ""
+
+
+def analysis_context(request):
+    """For every page: the list of imports and the one being shown (the chooser in the top bar)."""
+    if request.path.startswith("/admin"):
+        return {}
+    cur = current_folder()
+    return {"ct_section": settings.CT_SECTION, "analyses": analyses(), "current_folder": cur, "current_name": _short_folder(cur) if cur else ""}
+
+
+@require_POST
+def select_analysis(request):
+    folder = request.POST.get("folder") or ""
+    if PlanExport.objects.filter(folder=folder).exists():
+        s = QASettings.get()
+        s.current_folder = folder
+        s.save(update_fields=["current_folder"])
+    nxt = request.POST.get("next") or ""
+    # pages of a single pair or plan belong to one import: go to the overview instead
+    if not nxt.startswith("/") or nxt.startswith("//") or re.search(r"/\d+/", nxt):
+        return redirect("qa:overview")
+    return redirect(nxt)
+
+
+def delete_analysis(request):
+    """Remove one import from the app (plans, pairs and results). The export files on disk are not touched."""
+    folder = request.POST.get("folder") or request.GET.get("folder") or ""
+    plans = PlanExport.objects.filter(folder=folder)
+    info = {"folder": folder, "plans": plans.count(),
+            "pairs": Pair.objects.filter(Q(old__folder=folder) | Q(new__folder=folder)).distinct().count(),
+            "hand_checks": HandCheck.objects.filter(Q(pair__old__folder=folder) | Q(pair__new__folder=folder)).distinct().count(),
+            "signoffs": SignOff.objects.filter(Q(pairs__old__folder=folder) | Q(pairs__new__folder=folder)).distinct().count()}
+    if request.method == "POST" and request.POST.get("confirm") == "yes":
+        if _active_import() and not SYNC_IMPORT:
+            messages.info(request, "An import is running. Wait for it to finish before deleting.")
+            return redirect("qa:import")
+        with transaction.atomic():
+            plans.delete()                                  # also removes its files' records, pairs and results
+            Export.objects.filter(json_path__startswith=folder + os.sep).delete()
+            ImportRun.objects.filter(folder=folder).delete()
+        audit.log("delete_import", f"Deleted import {folder}: {info['plans']} plan(s), {info['pairs']} pair(s)", info)
+        s = QASettings.get()
+        if s.current_folder == folder:
+            s.current_folder = ""
+            s.save(update_fields=["current_folder"])
+        messages.info(request, f"Deleted the import of {folder} from the app. The export files on disk were not touched.")
+        return redirect("qa:import")
+    if not folder or not (info["plans"] or ImportRun.objects.filter(folder=folder).exists()):
+        return redirect("qa:import")
+    return render(request, "qa/delete_import.html", {"info": info})
+
+
 def _visible_pairs(show_hidden=False):
-    qs = Pair.objects.select_related("old", "new")
+    qs = Pair.objects.select_related("old", "new").filter(new__folder=current_folder())
     if not show_hidden:
         qs = qs.filter(hidden=False)
     return qs
@@ -63,25 +155,90 @@ def overview(request):
     return render(request, "qa/overview.html", {
         "groups": _grouped_by(pairs, "dose_status_shown"), "counts": _counts_by(pairs, "dose_status_shown"),
         "show_hidden": show_hidden, "dose_only": True, "section": "dose",
-        "settings": QASettings.get(), "n_exports": PlanExport.objects.count(),
-        "last_import": ImportRun.objects.first(),
+        "settings": QASettings.get(), "n_exports": PlanExport.objects.filter(folder=current_folder()).count(),
+        "last_import": ImportRun.objects.filter(folder=current_folder()).first(),
     })
 
 
-def _run_import(folder):
-    run = import_folder(folder)
-    new_pairs = pairing.create_automatic_pairs()
-    compare.run_pairs(new_pairs)
-    run.pairs_created = len(new_pairs)
-    run.save(update_fields=["pairs_created"])
-    audit.log("import", f"Imported {folder}: {run.imported} new, {run.already_known} known, "
-                        f"{len(new_pairs)} new pair(s), {len(run.problems)} problem(s)",
-              {"folder": folder, "json_found": run.json_found, "problems": run.problems})
-    s = QASettings.get()
-    if os.path.isdir(folder) and s.default_export_folder != folder:
-        s.default_export_folder = folder           # the folder window opens here next time
-        s.save(update_fields=["default_export_folder"])
+def _run_import(folder, run=None):
+    """Read the folder, pair, compare. Updates run.stage / progress as it goes so the Import page can show it."""
+    run = run or ImportRun.objects.create(folder=os.path.abspath(folder))
+    last = [0.0]
+
+    def progress(done, total, note):
+        now = time.monotonic()
+        if now - last[0] < 0.4 and done:          # at most a few database writes a second
+            return
+        last[0] = now
+        ImportRun.objects.filter(pk=run.pk).update(progress_done=done, progress_total=total,
+                                                   progress_note=str(note)[:300])
+
+    def stage(name):
+        last[0] = 0.0
+        ImportRun.objects.filter(pk=run.pk).update(stage=name, progress_done=0, progress_total=0, progress_note="")
+
+    try:
+        stage("reading")
+        run = import_folder(folder, run=run, progress=progress)
+        stage("pairing")
+        new_pairs = pairing.create_automatic_pairs()
+        stage("comparing")
+        compare.run_pairs(new_pairs, progress=progress)
+        run.pairs_created = len(new_pairs)
+        run.save(update_fields=["pairs_created"])
+        audit.log("import", f"Imported {folder}: {run.imported} new, {run.already_known} known, "
+                            f"{len(new_pairs)} new pair(s), {len(run.problems)} problem(s)",
+                  {"folder": folder, "json_found": run.json_found, "problems": run.problems})
+        s = QASettings.get()
+        if os.path.isdir(folder) and s.default_export_folder != folder:
+            s.default_export_folder = folder           # the folder window opens here next time
+            s.save(update_fields=["default_export_folder"])
+        if run.json_found and PlanExport.objects.filter(folder=run.folder).exists():
+            s.current_folder = run.folder                  # the pages now show this import
+            s.save(update_fields=["current_folder"])
+        stage("done")
+    except Exception as e:  # noqa: BLE001 - show the error on the page instead of losing it in a background thread
+        ImportRun.objects.filter(pk=run.pk).update(stage="failed", error=f"{type(e).__name__}: {e}",
+                                                   finished=timezone.now())
+    run.refresh_from_db()
     return run
+
+
+SYNC_IMPORT = "test" in sys.argv        # the automated checks run the import inside the request
+
+
+def _start_import(folder):
+    """Start the import in the background and return its ImportRun at once, so the page can show progress."""
+    run = ImportRun.objects.create(folder=os.path.abspath(folder), stage="reading")
+    if SYNC_IMPORT:
+        return _run_import(folder, run)
+
+    def work():
+        try:
+            _run_import(folder, run)
+        finally:
+            _ACTIVE_IMPORTS.discard(run.pk)
+            connection.close()
+
+    _ACTIVE_IMPORTS.add(run.pk)
+    threading.Thread(target=work, name=f"import-{run.pk}", daemon=True).start()
+    return run
+
+
+_ACTIVE_IMPORTS = set()     # imports started by this running copy of the app
+
+
+def _active_import():
+    """The import that is running now. Runs left 'running' by an app that was closed are marked as interrupted."""
+    active = None
+    for r in ImportRun.objects.filter(stage__in=["reading", "pairing", "comparing"]):
+        if r.pk in _ACTIVE_IMPORTS:
+            active = active or r
+        else:
+            ImportRun.objects.filter(pk=r.pk).update(
+                stage="failed", finished=timezone.now(),
+                error="The app was closed while this import was running. Press Import again to finish it.")
+    return active
 
 
 def import_view(request):
@@ -89,36 +246,265 @@ def import_view(request):
     s = QASettings.get()
     run = None
     picker_error = ""
+    active = None if SYNC_IMPORT else _active_import()
     if request.method == "POST":
-        if request.POST.get("action") == "choose":
+        if active and not SYNC_IMPORT:
+            messages.info(request, "An import is already running. Wait for it to finish.")
+            return redirect(f"{request.path}?run={active.pk}")
+        folder = ""
+        if request.POST.get("action") == "choose" and not settings.SERVER_MODE:
             try:
                 folder = folders.choose_folder(s.default_export_folder)
             except folders.PickerUnavailable as e:
-                folder = ""
                 picker_error = f"The folder window could not be opened ({e}). Paste the folder path below instead."
             if folder:
-                run = _run_import(os.path.normpath(folder))
+                folder = os.path.normpath(folder)
             elif not picker_error:
                 messages.info(request, "No folder chosen.")
         else:
             folder = (request.POST.get("folder") or "").strip().strip('"')
-            if folder:
-                run = _run_import(folder)
+        if folder:
+            run = _start_import(folder)
+            if not SYNC_IMPORT:
+                return redirect(f"{request.path}?run={run.pk}")
+    elif request.GET.get("run"):
+        run = ImportRun.objects.filter(pk=request.GET["run"]).first()
+    elif active:
+        run = active
     return render(request, "qa/import.html", {
         "run": run, "runs": ImportRun.objects.all()[:15], "picker_error": picker_error,
+        "server_mode": settings.SERVER_MODE,
         "last_folder": QASettings.get().default_export_folder,
+    })
+
+
+def import_status(request, pk):
+    run = get_object_or_404(ImportRun, pk=pk)
+    return JsonResponse(run.status_dict())
+
+
+def _field_rows(pair):
+    """Per-field results of one pair, ready for display: (rows, reason the fields were not compared or '')."""
+    f = (pair.dose_result or {}).get("fields") or {}
+    rows = []
+    for r in f.get("rows") or []:
+        if r.get("note"):
+            result, label = "review", r["note"]
+        elif r.get("passes") is True:
+            result, label = "pass", "Pass"
+        elif r.get("passes") is False:
+            result, label = "fail", "Fail"
+        else:
+            result, label = "not_comparable", "Not compared"
+        rows.append({**r, "result": result, "label": label})
+    return rows, f.get("skipped_reason", "")
+
+
+def _group_results(pairs, folder):
+    """Results arranged by course group (one group of matched machines): every plan pair and every field."""
+    groups = OrderedDict()
+    for p in sorted(pairs, key=lambda p: (p.new.group, p.new.plan)):
+        g = groups.setdefault(p.new.group, {"group": p.new.group, "pairs": [], "unpaired": [],
+                                            "n": {"pass": 0, "review": 0, "fail": 0, "not_comparable": 0, "pending": 0},
+                                            "fields": 0, "fields_pass": 0, "fields_fail": 0, "fields_skipped": 0})
+        p.field_rows, p.fields_skipped_reason = _field_rows(p)
+        st = p.dose_status_shown
+        g["n"][st] = g["n"].get(st, 0) + 1
+        for r in p.field_rows:
+            g["fields"] += 1
+            g["fields_pass"] += r["result"] == "pass"
+            g["fields_fail"] += r["result"] == "fail"
+            g["fields_skipped"] += r["result"] in ("not_comparable", "review")
+        g["pairs"].append(p)
+    paired = set()
+    for p in pairs:
+        paired.update([p.old_id, p.new_id])
+    for pe in PlanExport.objects.filter(folder=folder).order_by("group", "plan"):
+        if pe.pk not in paired:
+            g = groups.setdefault(pe.group, {"group": pe.group, "pairs": [], "unpaired": [],
+                                             "n": {"pass": 0, "review": 0, "fail": 0, "not_comparable": 0, "pending": 0},
+                                             "fields": 0, "fields_pass": 0, "fields_fail": 0, "fields_skipped": 0})
+            g["unpaired"].append(pe)
+    out = []
+    labels = {l.group: l.linac_type for l in MachineGroupLabel.objects.all()}
+    for g in groups.values():
+        n = g["n"]
+        g["total"] = len(g["pairs"])
+        g["linac_type"] = labels.get(g["group"], "")
+        names = []
+        for pe in [x for p in g["pairs"] for x in (p.old, p.new)] + g["unpaired"]:
+            for m in pe.machines:
+                if m not in names:
+                    names.append(m)
+        g["machines"] = sorted(names)
+        guessed = sorted({t for t in (linac_type_from_name(m) for m in names) if t})
+        g["linac_typed"] = g["linac_type"]
+        g["linac_guessed"] = " / ".join(guessed)
+        g["linac_type"] = g["linac_typed"] or g["linac_guessed"]
+        en = []
+        for p in g["pairs"]:
+            for e in p.new.energies:
+                if e not in en:
+                    en.append(e)
+        g["energies"] = sorted(en, key=lambda e: (not str(e).upper().endswith("X"), [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(e))]))
+        if n["fail"] or g["fields_fail"]:
+            g["status"], g["label"] = "fail", "Fail"
+        elif not g["pairs"]:
+            g["status"], g["label"] = "not_comparable", "No pairs"
+        elif n["review"] or n["not_comparable"] or n["pending"]:
+            g["status"], g["label"] = "review", "Review"
+        else:
+            g["status"], g["label"] = "pass", "Pass"
+        out.append(g)
+    out.sort(key=lambda g: [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", g["group"])])
+    return out
+
+
+def _sum_hist(pairs):
+    """Adds up the fixed-bin histograms of several pairs (the bins are the same for every plan)."""
+    total = None
+    for p in pairs:
+        hf = (p.dose_result or {}).get("hist_fixed")
+        if not hf or not hf.get("counts"):
+            continue
+        if total is None:
+            total = {"tol": hf["tol"], "span": hf["span"], "counts": list(hf["counts"]), "plans": 1}
+        elif hf["tol"] == total["tol"] and len(hf["counts"]) == len(total["counts"]):
+            total["counts"] = [a + b for a, b in zip(total["counts"], hf["counts"])]
+            total["plans"] += 1
+    return total
+
+
+def _spread(values):
+    """Mean, standard deviation (n - 1) and TG-119 confidence limit |mean| + 1.96 SD of a list of numbers."""
+    v = [float(x) for x in values if x is not None and abs(x) < 1e8]
+    if not v:
+        return {"n": 0, "mean": None, "sd": None, "cl": None}
+    mean = sum(v) / len(v)
+    sd = (sum((x - mean) ** 2 for x in v) / (len(v) - 1)) ** 0.5 if len(v) > 1 else None
+    return {"n": len(v), "mean": mean, "sd": sd, "cl": abs(mean) + 1.96 * sd if sd is not None else None}
+
+
+def _group_matrix(groups):
+    """TG-119 style table: one row per plan, one column per machine group, each cell the largest local difference
+    of that plan in that group; under each column the mean, SD and confidence limit over the group's plans."""
+    names = []
+    for g in groups:
+        for p in g["pairs"]:
+            if p.new.plan not in names:
+                names.append(p.new.plan)
+    names.sort(key=lambda n: n.lower())
+    rows = []
+    for name in names:
+        cells = []
+        for g in groups:
+            best = None
+            for p in g["pairs"]:
+                if p.new.plan == name and (p.dose_result or {}).get("points"):
+                    if best is None or abs(p.dose_result.get("max_signed_pct") or 0) > abs(best.dose_result.get("max_signed_pct") or 0):
+                        best = p
+            if best is None:
+                best = next((p for p in g["pairs"] if p.new.plan == name), None)
+            cells.append(best)
+        rows.append({"plan": name, "cells": cells})
+    for g in groups:
+        vals = [(p.dose_result or {}).get("max_signed_pct") for p in g["pairs"] if (p.dose_result or {}).get("points")]
+        g["spread"] = _spread(vals)
+        g["hist"] = _sum_hist(g["pairs"])
+    every = [(p.dose_result or {}).get("max_signed_pct") for g in groups for p in g["pairs"] if (p.dose_result or {}).get("points")]
+    return {"rows": rows, "groups": groups, "all": _spread(every)}
+
+
+def group_labels(request):
+    """Saves the linac type typed in for each machine group."""
+    if request.method == "POST":
+        changed = []
+        for key, value in request.POST.items():
+            if not key.startswith("linac_"):
+                continue
+            group, value = key[len("linac_"):], value.strip()[:200]
+            obj, _ = MachineGroupLabel.objects.get_or_create(group=group)
+            if obj.linac_type != value:
+                obj.linac_type = value
+                obj.save()
+                changed.append(f"{group} = {value or '(blank)'}")
+        if changed:
+            audit.log("group_labels", "Linac type of machine group(s) set: " + "; ".join(changed), {"changed": changed})
+            messages.success(request, "Linac types saved.")
+    return redirect("qa:groups")
+
+
+def groups_report(request):
+    """One section per course group (a group of matched machines): each plan's result and each field's result."""
+    s = QASettings.get()
+    pairs = list(_visible_pairs())
+    groups = _group_results(pairs, current_folder())
+    only = request.GET.get("group")
+    return render(request, "qa/groups.html", {
+        "groups": [g for g in groups if not only or g["group"] == only], "all_groups": groups, "only": only,
+        "matrix": _group_matrix(groups),
+        "settings": s, "now": timezone.now(), "section": "groups", "app_version": APP_VERSION,
+        "totals": {k: sum(g["n"][k] for g in groups) for k in ("pass", "review", "fail", "not_comparable", "pending")},
+    })
+
+
+def mppg_report(request):
+    """One-page summary laid out after AAPM MPPG 5.b section 9 (routine QA: recalculate reference plans, 1 %/1 mm)."""
+    s = QASettings.get()
+    pairs = [p for p in _visible_pairs() if p.old.dose_export and p.new.dose_export]
+    pairs.sort(key=lambda p: (p.new.group, p.new.plan))
+    n = {k: sum(1 for p in pairs if p.dose_status_shown == k) for k in (Pair.PASS, Pair.REVIEW, Pair.FAIL, Pair.NOT_COMPARABLE)}
+    not_upgrade = [p for p in pairs if p.upgrade_check not in ("", "ok")]
+    if not pairs:
+        verdict = ("pending", "No recalculations have been compared yet.")
+    elif n[Pair.FAIL]:
+        verdict = ("fail", f"{n[Pair.FAIL]} of {len(pairs)} recalculation(s) are outside {s.dose_tolerance_percent:g} %. "
+                           "MPPG 5.b: investigate; partial or full recommissioning may be needed.")
+    elif n[Pair.NOT_COMPARABLE] or n[Pair.REVIEW]:
+        verdict = ("review", f"No recalculation is outside {s.dose_tolerance_percent:g} %, but "
+                             f"{n[Pair.REVIEW] + n[Pair.NOT_COMPARABLE]} of {len(pairs)} need a physicist's review before this can be signed.")
+    else:
+        verdict = ("pass", f"All {len(pairs)} recalculation(s) agree with their reference calculation within "
+                           f"{s.dose_tolerance_percent:g} %.")
+    def versions(side):
+        out = OrderedDict()
+        for p in pairs:
+            pe = getattr(p, side)
+            out.setdefault(pe.eclipse_version or "(blank)", set()).update(pe.algorithm_builds or [])
+        return [(v, sorted(b)) for v, b in out.items()]
+
+    ct_pairs = [p for p in _visible_pairs() if p.ct_result and settings.CT_SECTION]
+    cs_pairs = [p for p in _visible_pairs() if p.constraint_summary]
+    group_rows = _group_results(list(_visible_pairs()), current_folder())
+    for p in pairs:
+        p.field_rows, p.fields_skipped_reason = _field_rows(p)
+    return render(request, "qa/mppg.html", {
+        "group_rows": group_rows, "matrix": _group_matrix(group_rows), "hist": _sum_hist(pairs),
+        "figures": [p for p in pairs if (p.dose_result or {}).get("profiles")],
+        "double_tol": f"{2 * s.dose_tolerance_percent:g}",
+        "pairs": pairs, "n": n, "verdict": verdict, "settings": s, "now": timezone.now(), "section": "mppg",
+        "not_upgrade": not_upgrade, "app_version": APP_VERSION,
+        "old_versions": versions("old"), "new_versions": versions("new"),
+        "ct": {k: sum(1 for p in ct_pairs if p.ct_status == k) for k in ("pass", "review", "fail", "not_comparable")},
+        "ct_total": len(ct_pairs),
+        "cs": {k: sum(1 for p in cs_pairs if p.constraint_status == k) for k in ("pass", "review", "fail")},
+        "cs_total": len(cs_pairs),
+        "problems": [p for p in pairs if p.dose_status_shown != Pair.PASS],
+        "signoffs": SignOff.objects.all()[:3],
     })
 
 
 def ct_overview(request):
     """CT section: CT numbers on the same image, and the inputs that turn CT numbers into density."""
+    if not settings.CT_SECTION:
+        raise Http404("The CT numbers section is switched off.")
     show_hidden = request.GET.get("hidden") == "1"
     pairs = [p for p in _visible_pairs(show_hidden) if p.ct_result]
     paired_ids = set()
     for p in Pair.objects.all():
         paired_ids.update([p.old_id, p.new_id])
     plans = [{"pe": e.plan_export, "export": e, "paired": e.plan_export_id in paired_ids}
-             for e in Export.objects.filter(export_type=Export.CT).select_related("plan_export")
+             for e in Export.objects.filter(export_type=Export.CT, plan_export__folder=current_folder()).select_related("plan_export")
              .order_by("plan_export__group", "plan_export__plan", "-plan_export__exported")]
     return render(request, "qa/ct.html", {
         "groups": _grouped_by(pairs, "ct_status"), "counts": _counts_by(pairs, "ct_status"), "plans": plans,
@@ -128,6 +514,8 @@ def ct_overview(request):
 
 
 def ct_pair(request, pk):
+    if not settings.CT_SECTION:
+        raise Http404("The CT numbers section is switched off.")
     pair = get_object_or_404(Pair.objects.select_related("old", "new"), pk=pk)
     oe, ne = pair.old.ct_export, pair.new.ct_export
     ohu = (pair.old.common_json or {}).get("assignedHU") or []
@@ -141,6 +529,8 @@ def ct_pair(request, pk):
 
 def ct_plan(request, pk):
     """The CT grid of one plan export: what the script wrote, with a preview of the points."""
+    if not settings.CT_SECTION:
+        raise Http404("The CT numbers section is switched off.")
     pe = get_object_or_404(PlanExport, pk=pk)
     e = pe.ct_export
     if not e:
@@ -187,7 +577,7 @@ def constraints_overview(request):
     for p in Pair.objects.all():
         paired_ids.update([p.old_id, p.new_id])
     plans = []
-    for e in (Export.objects.filter(export_type=Export.CONSTRAINT).select_related("plan_export")
+    for e in (Export.objects.filter(export_type=Export.CONSTRAINT, plan_export__folder=current_folder()).select_related("plan_export")
               .prefetch_related("constraint_rows").order_by("plan_export__group", "plan_export__plan",
                                                             "-plan_export__exported")):
         pe = e.plan_export
@@ -228,11 +618,15 @@ def constraint_plan(request, pk):
 
 
 def exports_list(request):
-    pes = PlanExport.objects.prefetch_related("exports").order_by("group", "exported", "plan")
+    pes = PlanExport.objects.filter(folder=current_folder()).prefetch_related("exports").order_by("group", "exported", "plan")
     groups = OrderedDict()
     for pe in pes:
         groups.setdefault(pe.group, []).append(pe)
     return render(request, "qa/exports.html", {"groups": groups})
+
+
+def _is_field_input(d):
+    return d.get("item", "").startswith(("MU, field ", "Energy, field "))
 
 
 def pair_detail(request, pk):
@@ -248,8 +642,12 @@ def pair_detail(request, pk):
             planes.append((name, pl, marker))
     inputs = pair.input_differences or []
     return render(request, "qa/pair_detail.html", {
-        "pair": pair, "s": s, "dr": dr, "planes": planes,
+        "pair": pair, "s": s, "dr": dr, "planes": planes, "field_rows": _field_rows(pair)[0],
         "plan_inputs": [d for d in inputs if d["category"] == "plan"],
+        "main_inputs": [d for d in inputs if d["category"] == "plan" and (d["differs"] or not _is_field_input(d))],
+        "same_field_inputs": [d for d in inputs if d["category"] == "plan" and _is_field_input(d) and not d["differs"]],
+        "field_inputs_differ": sum(1 for d in inputs if d["category"] == "plan" and _is_field_input(d) and d["differs"]),
+        "n_fields": len(set(d["item"].split("field ", 1)[1] for d in inputs if _is_field_input(d))),
         "calc_inputs": [d for d in inputs if d["category"] == "calculation"],
         "section": "dose",
         "old_exports": pair.old.exports.all(), "new_exports": pair.new.exports.all(),
@@ -279,17 +677,19 @@ def pair_recompare(request, pk):
 
 @require_POST
 def recompare_all(request):
-    pairing.create_automatic_pairs()        # also clears out repeated or outdated automatic pairs
-    pairs = list(Pair.objects.all())
+    new_pairs = pairing.create_automatic_pairs()        # also clears out repeated or outdated automatic pairs
+    compare.run_pairs([p for p in new_pairs if p.new.folder != current_folder()])
+    pairs = list(Pair.objects.filter(new__folder=current_folder()))
     compare.run_pairs(pairs)
-    audit.log("compare_all", f"{len(pairs)} pair(s) compared again", {"settings": QASettings.get().as_dict()})
+    audit.log("compare_all", f"{len(pairs)} pair(s) compared again in {current_folder()}",
+              {"settings": QASettings.get().as_dict(), "folder": current_folder()})
     messages.info(request, f"{len(pairs)} pair(s) compared again with the current settings.")
     return redirect("qa:overview")
 
 
 def manual_pair(request):
     if request.method == "POST":
-        form = ManualPairForm(request.POST)
+        form = ManualPairForm(request.POST, folder=current_folder())
         if form.is_valid():
             pair, made = pairing.create_manual_pair(form.cleaned_data["old"], form.cleaned_data["new"],
                                                     form.cleaned_data["note"])
@@ -299,7 +699,8 @@ def manual_pair(request):
                 messages.info(request, "That pair already existed; it was compared again.")
             return redirect("qa:pair", pk=pair.pk)
     else:
-        form = ManualPairForm(initial={"old": request.GET.get("old"), "new": request.GET.get("new")})
+        form = ManualPairForm(initial={"old": request.GET.get("old"), "new": request.GET.get("new")},
+                              folder=current_folder())
     return render(request, "qa/manual_pair.html", {"form": form})
 
 
@@ -316,7 +717,8 @@ def settings_view(request):
             return redirect("qa:settings")
     else:
         form = SettingsForm(instance=s)
-    stale = sum(1 for p in Pair.objects.all() if p.settings_used and p.settings_used != s.as_dict())
+    stale = sum(1 for p in Pair.objects.filter(new__folder=current_folder())
+                if p.settings_used and p.settings_used != s.as_dict())
     return render(request, "qa/settings.html", {"form": form, "stale": stale})
 
 

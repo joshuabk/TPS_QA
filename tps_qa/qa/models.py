@@ -4,6 +4,8 @@ Grid files stay on disk. The database holds what identifies each export, the
 constraint rows, and the stored results of each comparison. There is never one
 row per dose point.
 """
+import re
+
 from django.db import models
 
 
@@ -35,9 +37,23 @@ class QASettings(models.Model):
     field_sum_limit_percent = models.FloatField(
         default=1.0, help_text="Field dose columns whose sum differs from the plan dose by more than this "
                                "(percent of max) are not compared field by field.")
+    high_gradient_percent_per_mm = models.FloatField(
+        default=2.0, verbose_name="High-gradient limit (% of maximum per mm)",
+        help_text="Points where the reference dose changes by at least this much per mm count as high-gradient "
+                  "(penumbra, build-up, field edges) and are reported separately.")
     worst_points_shown = models.PositiveIntegerField(default=25)
     hand_check_points = models.PositiveIntegerField(
         default=6, help_text="How many points per plan pair are put on the hand-check sheet.")
+    upgrade_date = models.DateTimeField(
+        null=True, blank=True, verbose_name="Date and time of the TPS upgrade",
+        help_text="When the upgrade was finished, e.g. 2026-12-05 18:00. Calculations before this time are labelled "
+                  "'before upgrade', later ones 'after upgrade'. Leave empty if there has been no upgrade yet.")
+    checksum_note = models.TextField(
+        blank=True, verbose_name="File integrity (checksum) check",
+        help_text="MPPG 5.b section 9 also asks for a checksum check of the TPS files. This app cannot do that. "
+                  "Write here who did it, when and the result; it is printed on the MPPG 5.b report.")
+    current_folder = models.CharField(max_length=500, blank=True,
+                                      help_text="The import (export folder) the pages are showing now.")
     default_export_folder = models.CharField(max_length=500, blank=True,
                                              help_text="The folder the Import page opens at. It is set automatically "
                                                        "to the last folder you imported.")
@@ -54,6 +70,21 @@ class QASettings(models.Model):
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
 
+    @classmethod
+    def get_cached_upgrade_date(cls):
+        """The upgrade date, read at most once every 2 seconds (it is asked for once per table row)."""
+        import time
+        now = time.monotonic()
+        c = getattr(cls, "_upgrade_cache", None)
+        if c is None or now - c[0] > 2:
+            c = (now, cls.get().upgrade_date)
+            cls._upgrade_cache = c
+        return c[1]
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        type(self)._upgrade_cache = None
+
     def as_dict(self):
         return {
             "dose_tolerance_percent": self.dose_tolerance_percent,
@@ -63,6 +94,7 @@ class QASettings(models.Model):
             "high_dose_percent": self.high_dose_percent,
             "low_dose_percent": self.low_dose_percent,
             "field_sum_limit_percent": self.field_sum_limit_percent,
+            "high_gradient_percent_per_mm": self.high_gradient_percent_per_mm,
             "worst_points_shown": self.worst_points_shown,
             "hand_check_points": self.hand_check_points,
         }
@@ -79,12 +111,31 @@ class ImportRun(models.Model):
     already_known = models.IntegerField(default=0)
     problems = models.JSONField(default=list, blank=True)   # list of {"file": ..., "problem": ...}
     pairs_created = models.IntegerField(default=0)
+    # progress shown on the Import page while the import runs in the background
+    stage = models.CharField(max_length=20, blank=True)     # reading, pairing, comparing, done, failed ('' = older run)
+    progress_done = models.IntegerField(default=0)
+    progress_total = models.IntegerField(default=0)
+    progress_note = models.CharField(max_length=300, blank=True)
+    error = models.TextField(blank=True)
 
     class Meta:
         ordering = ["-started"]
 
     def __str__(self):
         return f"Import of {self.folder} at {self.started:%Y-%m-%d %H:%M}"
+
+    @property
+    def running(self):
+        return self.stage in ("reading", "pairing", "comparing")
+
+    STAGE_TEXT = {"reading": "Reading export files", "pairing": "Pairing reference and new calculations",
+                  "comparing": "Comparing pairs", "done": "Finished", "failed": "Stopped with an error"}
+
+    def status_dict(self):
+        pct = int(100 * self.progress_done / self.progress_total) if self.progress_total else 0
+        return {"id": self.pk, "stage": self.stage, "stage_text": self.STAGE_TEXT.get(self.stage, ""),
+                "done": self.progress_done, "total": self.progress_total, "percent": pct,
+                "note": self.progress_note, "running": self.running, "error": self.error}
 
 
 class PlanExport(models.Model):
@@ -94,6 +145,8 @@ class PlanExport(models.Model):
     (patient, group, plan UID, exported) identifies the plan export.
     """
 
+    # the export folder this plan was imported from; each folder is its own, separate analysis
+    folder = models.CharField(max_length=500, blank=True, db_index=True)
     patient_name = models.CharField(max_length=200, blank=True)
     patient_id = models.CharField(max_length=100, blank=True)
     group = models.CharField("group (course)", max_length=200)
@@ -138,7 +191,7 @@ class PlanExport(models.Model):
     class Meta:
         ordering = ["group", "plan", "exported"]
         constraints = [models.UniqueConstraint(
-            fields=["patient_id", "group", "plan_uid", "plan", "exported"], name="unique_plan_export")]
+            fields=["folder", "patient_id", "group", "plan_uid", "plan", "exported"], name="unique_plan_export_in_folder")]
 
     def __str__(self):
         when = f"{self.exported:%Y-%m-%d %H:%M}" if self.exported else "?"
@@ -343,6 +396,98 @@ def _pair_constraint_largest_pct(self):
 
 def _pair_constraint_tol(self):
     return _constraint_numbers(self)[2]
+
+
+def _pe_calc_time(self):
+    """Best known time of the last dose calculation: from the calculation logs, else the time in the export."""
+    return self.log_calculated or self.calculated
+
+
+def _pe_calc_time_source(self):
+    if self.log_calculated:
+        return "calculation logs"
+    return self.calculated_source or ""
+
+
+def _pe_upgrade_side(self):
+    """'before' or 'after' the upgrade date in the settings; '' when no date is set or the time is unknown."""
+    up = QASettings.get_cached_upgrade_date()
+    t = _pe_calc_time(self)
+    if not up or not t:
+        return ""
+    return "before" if t < up else "after"
+
+
+def _pe_energies(self):
+    out = []
+    for f in (self.common_json or {}).get("fields") or []:
+        e = f.get("energy")
+        if e and e not in out:
+            out.append(e)
+    return out
+
+
+_MACHINE_NAME = re.compile(r"Machine name\s*:\s*([^\s,;\"]+)", re.I)
+
+
+def _pe_machines(self):
+    """Treatment machine names written by Eclipse in the calculation logs ("Machine name: ...")."""
+    out = []
+    for log in (self.common_json or {}).get("calculationLogs") or []:
+        lines = log.get("lines") if isinstance(log, dict) else None
+        if isinstance(lines, str):
+            lines = [lines]
+        for line in lines or []:
+            for name in _MACHINE_NAME.findall(str(line)):
+                if name not in out:
+                    out.append(name)
+    return out
+
+
+def linac_type_from_name(name):
+    """Linac type worked out from a machine name, by the department's naming: TB or TrueBeam = Varian TrueBeam,
+    iX = Varian iX, EX = Varian EX, Elekta = Elekta. '' when the name fits none of these."""
+    n = str(name or "")
+    if re.search(r"elekta", n, re.I):
+        return "Elekta"
+    if re.search(r"truebeam", n, re.I) or re.search(r"(^|[_\-\d])TB(?=[_\-\d]|$)", n):
+        return "Varian TrueBeam"
+    if re.search(r"iX(?![a-z])", n):
+        return "Varian iX"
+    if re.search(r"EX(?![a-z])", n):
+        return "Varian EX"
+    return ""
+
+
+class MachineGroupLabel(models.Model):
+    """The type of linac a course group stands for, typed in by the physicist (it is not in the exports)."""
+    group = models.CharField(max_length=200, unique=True)
+    linac_type = models.CharField(max_length=200, blank=True)
+
+    def __str__(self):
+        return f"{self.group}: {self.linac_type}"
+
+
+PlanExport.machines = property(_pe_machines)
+PlanExport.calc_time = property(_pe_calc_time)
+PlanExport.calc_time_source = property(_pe_calc_time_source)
+PlanExport.upgrade_side = property(_pe_upgrade_side)
+PlanExport.energies = property(_pe_energies)
+
+
+def _pair_upgrade_check(self):
+    """'ok' when the reference is from before the upgrade and the new one from after; otherwise what is wrong."""
+    a, b = self.old.upgrade_side, self.new.upgrade_side
+    if not a or not b:
+        return ""
+    if a == "before" and b == "after":
+        return "ok"
+    if a == b:
+        return f"both {a} upgrade"
+    return "reference after, new before"
+
+
+Pair.upgrade_check = property(_pair_upgrade_check)
 
 
 CT_INPUT_PREFIXES = ("Imaging device", "Assigned CT number")

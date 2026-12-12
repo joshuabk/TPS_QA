@@ -5,7 +5,9 @@ Three ways (any automatic pair can be hidden, and pairs can be made by hand):
      image and the same set of treatment fields (field Id and energy). The older calculation is
      the reference, the newest is checked against it.
   2. across export runs: the same patient, group (course) and plan Id exported at different times
-     (for a baseline export before the upgrade and a second export after it)
+     into the same folder (for a baseline export before the upgrade and a second export after it)
+
+Each export folder is its own analysis: automatic pairs never join plans from two folders.
   3. by hand, on the "Pair by hand" page
 
 The script's own calcOrder / counterpart members are NOT used for pairing: they name the two
@@ -50,7 +52,7 @@ def same_test_pairs():
         fp = fingerprint(pe)
         if fp is None:
             continue
-        runs = buckets.setdefault((pe.patient_id, pe.group, fp), [])
+        runs = buckets.setdefault((pe.folder, pe.patient_id, pe.group, fp), [])
         for run in runs:                       # exports of the same script run
             if _same_run(run[0], pe):
                 run.append(pe)
@@ -67,11 +69,11 @@ def same_test_pairs():
 
 
 def across_run_pairs():
-    """(old, new) for the same patient, group and plan Id exported in two different runs (consecutive runs)."""
+    """(old, new) for the same patient, group and plan Id exported in two different script runs into the SAME folder."""
     found = []
     groups = {}
     for pe in PlanExport.objects.exclude(exported=None).order_by("exported"):
-        groups.setdefault((pe.patient_id, pe.group, pe.plan), []).append(pe)
+        groups.setdefault((pe.folder, pe.patient_id, pe.group, pe.plan), []).append(pe)
     for items in groups.values():
         for a, b in zip(items, items[1:]):
             if not _same_run(a, b) and not same_calculation(a, b):
@@ -92,6 +94,11 @@ def same_calculation(a, b):
 def prune_mismatched_script_pairs():
     """Remove pairs made from the script's counterpart member that join two different tests."""
     removed = 0
+    # each import folder is its own analysis: no automatic pair may join two folders
+    for pair in Pair.objects.exclude(how_paired=Pair.HOW_MANUAL).select_related("old", "new"):
+        if pair.old.folder != pair.new.folder:
+            pair.delete()
+            removed += 1
     for pair in Pair.objects.filter(how_paired=Pair.HOW_COUNTERPART).select_related("old", "new"):
         if fingerprint(pair.old) != fingerprint(pair.new) or fingerprint(pair.old) is None:
             pair.delete()
@@ -105,7 +112,7 @@ def prune_mismatched_script_pairs():
     seen = {}
     for pair in (Pair.objects.exclude(how_paired=Pair.HOW_MANUAL).select_related("old", "new")
                  .order_by("-new__exported", "-pk")):
-        key = (pair.old.patient_id, pair.old.group, pair.old.plan_uid, pair.new.plan_uid)
+        key = (pair.new.folder, pair.old.patient_id, pair.old.group, pair.old.plan_uid, pair.new.plan_uid)
         if key in seen and same_calculation(pair.old, seen[key].old) and same_calculation(pair.new, seen[key].new):
             pair.delete()
             removed += 1
