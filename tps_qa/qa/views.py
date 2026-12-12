@@ -19,7 +19,7 @@ from django.views.decorators.http import require_POST
 
 from .forms import ManualPairForm, SettingsForm, SignOffForm
 from . import APP_VERSION
-from .models import linac_type_from_name, AuditEntry, Export, MachineGroupLabel, HandCheck, ImportRun, Pair, PlanExport, QASettings, SignOff
+from .models import linac_type_from_name, PairReview, AuditEntry, Export, MachineGroupLabel, HandCheck, ImportRun, Pair, PlanExport, QASettings, SignOff
 from .services import audit, compare, pairing
 from .services import folders
 from .services.importer import import_folder
@@ -308,6 +308,7 @@ def _group_results(pairs, folder):
                                             "n": {"pass": 0, "review": 0, "fail": 0, "not_comparable": 0, "pending": 0},
                                             "fields": 0, "fields_pass": 0, "fields_fail": 0, "fields_skipped": 0})
         p.field_rows, p.fields_skipped_reason = _field_rows(p)
+        p.fields_ok = sum(1 for r in p.field_rows if r["result"] == "pass")
         st = p.dose_status_shown
         g["n"][st] = g["n"].get(st, 0) + 1
         for r in p.field_rows:
@@ -434,6 +435,119 @@ def group_labels(request):
     return redirect("qa:groups")
 
 
+def _is_mu_item(item):
+    return item == "Total MU" or str(item).startswith("MU, field")
+
+
+def _group_sheet(g, s):
+    """Everything the one-page report of one machine group needs: the essential tests and the points to verify."""
+    tol = s.dose_tolerance_percent
+    pairs = g["pairs"]
+    done = [p for p in pairs if (p.dose_result or {}).get("points")]
+    tests = []
+
+    def add(name, requirement, result, evidence):
+        labels = {"pass": "Pass", "fail": "Fail", "review": "Review", "na": "Not tested", "reviewed": "Reviewed"}
+        tests.append({"name": name, "requirement": requirement, "result": result, "label": labels[result], "evidence": evidence})
+
+    # 1. recalculated and compared
+    missing = len(pairs) - len(done)
+    ev = f"{len(done)} plan(s) compared point by point"
+    if missing:
+        ev += f"; {missing} pair(s) could not be compared"
+    if g["unpaired"]:
+        ev += f"; {len(g['unpaired'])} plan(s) without a partner: " + ", ".join(pe.plan for pe in g["unpaired"][:6])
+    add("Reference plans recalculated", "Every reference plan of this group has a recalculated partner on the same image and fields",
+        "na" if not pairs else ("review" if missing or g["unpaired"] else "pass"), ev + ".")
+    # 2. dose at every point
+    points = sum(p.dose_result["points"] for p in done)
+    outside = sum(p.dose_result.get("points_outside") or 0 for p in done)
+    bad = [p for p in done if p.dose_result.get("points_outside")]
+    worst = max(done, key=lambda p: abs(p.dose_result.get("max_signed_pct") or 0), default=None)
+    ev = f"{points:,} dose points in {len(done)} plan(s); {outside:,} outside tolerance"
+    if worst is not None:
+        d = worst.dose_result
+        ev += f". Largest difference {d.get('max_signed_pct') or 0:+.2f} % ({d.get('max_signed_diff_cgy') or 0:+.2f} cGy) in {worst.new.plan}"
+        if d.get("worst_x") is not None and d.get("points_outside"):
+            ev += f" at ({d['worst_x']:g}, {d['worst_y']:g}, {d['worst_z']:g}) mm"
+    add("Plan dose unchanged", f"Every exported dose point within {tol:g} % of the reference dose at the same position",
+        "na" if not done else ("fail" if bad else "pass"), ev + ".")
+    # 3. field doses
+    if g["fields"]:
+        ev = f"{g['fields']} field(s): {g['fields_pass']} within tolerance, {g['fields_fail']} outside"
+        if g["fields_skipped"]:
+            ev += f", {g['fields_skipped']} not compared"
+        failing = [f"{p.new.plan} / {r['field']}" for p in pairs for r in p.field_rows if r["result"] == "fail"]
+        if failing:
+            ev += ". Outside: " + ", ".join(failing[:8]) + ("…" if len(failing) > 8 else "")
+        add("Dose of each field unchanged", f"Every point of every field's own dose within {tol:g} %",
+            "fail" if g["fields_fail"] else ("review" if g["fields_skipped"] else "pass"), ev + ".")
+    else:
+        add("Dose of each field unchanged", f"Every point of every field's own dose within {tol:g} %", "na",
+            "No per-field dose in the exports of this group.")
+    # 4. MU, 5. other inputs
+    mu_bad, other_bad, other_ok = [], [], []
+    for p in pairs:
+        diffs = [d for d in (p.input_differences or []) if d.get("category") == "plan" and d.get("differs")]
+        if any(_is_mu_item(d["item"]) for d in diffs):
+            mu_bad.append(p.new.plan)
+        others = [d["item"] for d in diffs if not _is_mu_item(d["item"])]
+        if others and p.dose_status_shown == "reviewed":
+            other_ok.append(f"{p.new.plan} ({', '.join(others[:3])}{'…' if len(others) > 3 else ''}; reviewed by "
+                            f"{p.accepted_review.reviewed_by})")
+        elif others:
+            other_bad.append(f"{p.new.plan} ({', '.join(others[:3])}{'…' if len(others) > 3 else ''})")
+    add("MU unchanged", "Total MU and the MU of every field identical in reference and new plan",
+        "na" if not pairs else ("fail" if mu_bad else "pass"),
+        ("MU differs in: " + ", ".join(mu_bad) if mu_bad else f"Identical in all {len(pairs)} pair(s)") + ".")
+    add("Other plan inputs unchanged", "Image, structure set, fields, energies, normalization and calculation options identical",
+        "na" if not pairs else ("review" if other_bad else ("reviewed" if other_ok else "pass")),
+        ("Differences in: " + "; ".join((other_bad + other_ok)[:5]) if other_bad or other_ok
+         else f"Identical in all {len(pairs)} pair(s)") + ".")
+    # 6. constraints (DVH values)
+    cs = [p for p in pairs if p.constraint_summary]
+    if cs:
+        n_out = sum(1 for p in cs if p.constraint_status == "fail")
+        n_changed = sum(1 for p in cs if p.constraint_status == "review")
+        rows = sum(p.constraint_summary.get("rows") or 0 for p in cs)
+        add("DVH constraint values unchanged", f"Dose or volume found for each constraint within {tol:g} % of the reference value",
+            "fail" if n_out else ("review" if n_changed else "pass"),
+            f"{rows} constraint value(s) in {len(cs)} plan(s); {n_out} plan(s) outside tolerance, {n_changed} with changes within tolerance.")
+    # points to verify by hand: the largest difference and the highest dose of every plan
+    verify = []
+    for p in done:
+        pts = (p.trace or {}).get("points") or []
+        chosen = [x for x in pts if x.get("why") == "largest difference"][:1] + [x for x in pts if x.get("why") == "highest dose"][:1]
+        if not chosen:
+            chosen = pts[:2]
+        verify.append({"pair": p, "points": chosen})
+    results = [t["result"] for t in tests]
+    status = "fail" if "fail" in results else ("review" if "review" in results or not pairs else "pass")
+    if status == "pass" and "reviewed" in results:
+        status = "reviewed"
+    text = {"pass": "All essential tests passed.",
+            "reviewed": "No test failed. Items for review were reviewed and accepted by a physicist.", "fail": "At least one essential test failed.",
+            "review": "No test failed, but something needs a physicist's look."}[status]
+
+    def versions(side):
+        return sorted({getattr(p, side).eclipse_version or "(blank)" for p in pairs})
+    return {"g": g, "tests": tests, "verify": verify, "status": status, "text": text,
+            "label": {"pass": "Pass", "fail": "Fail", "review": "Review", "reviewed": "Pass (reviewed)"}[status],
+            "old_versions": versions("old"), "new_versions": versions("new")}
+
+
+def group_sheets(request):
+    """One printable report per machine group: the essential tests, each plan, and points to verify by hand."""
+    s = QASettings.get()
+    groups = _group_results(list(_visible_pairs()), current_folder())
+    only = request.GET.get("group")
+    sheets = [_group_sheet(g, s) for g in groups if not only or g["group"] == only]
+    return render(request, "qa/group_sheets.html", {
+        "sheets": sheets, "all_groups": groups, "only": only, "settings": s, "now": timezone.now(),
+        "section": "sheets", "app_version": APP_VERSION,
+    })
+
+
 def groups_report(request):
     """One section per course group (a group of matched machines): each plan's result and each field's result."""
     s = QASettings.get()
@@ -453,7 +567,7 @@ def mppg_report(request):
     s = QASettings.get()
     pairs = [p for p in _visible_pairs() if p.old.dose_export and p.new.dose_export]
     pairs.sort(key=lambda p: (p.new.group, p.new.plan))
-    n = {k: sum(1 for p in pairs if p.dose_status_shown == k) for k in (Pair.PASS, Pair.REVIEW, Pair.FAIL, Pair.NOT_COMPARABLE)}
+    n = {k: sum(1 for p in pairs if p.dose_status_shown == k) for k in (Pair.PASS, Pair.REVIEW, Pair.FAIL, Pair.NOT_COMPARABLE, "reviewed")}
     not_upgrade = [p for p in pairs if p.upgrade_check not in ("", "ok")]
     if not pairs:
         verdict = ("pending", "No recalculations have been compared yet.")
@@ -465,7 +579,9 @@ def mppg_report(request):
                              f"{n[Pair.REVIEW] + n[Pair.NOT_COMPARABLE]} of {len(pairs)} need a physicist's review before this can be signed.")
     else:
         verdict = ("pass", f"All {len(pairs)} recalculation(s) agree with their reference calculation within "
-                           f"{s.dose_tolerance_percent:g} %.")
+                           f"{s.dose_tolerance_percent:g} %."
+                           + (f" {n['reviewed']} had items for review, which a physicist reviewed and accepted (table 4)."
+                              if n["reviewed"] else ""))
     def versions(side):
         out = OrderedDict()
         for p in pairs:
@@ -664,6 +780,34 @@ def pair_toggle_hidden(request, pk):
     audit.log("hide" if pair.hidden else "unhide", f"Pair {pair} {'hidden' if pair.hidden else 'shown again'}", pair=pair)
     messages.info(request, f"Pair {'hidden' if pair.hidden else 'shown again'}.")
     return redirect(request.POST.get("next") or "qa:overview")
+
+
+@require_POST
+def pair_review(request, pk):
+    """Record that a physicist looked at the 'Review' items of a pair and accepts them (or take that back)."""
+    pair = get_object_or_404(Pair, pk=pk)
+    nxt = request.POST.get("next") or ""
+    back = redirect(nxt) if nxt.startswith("/") and not nxt.startswith("//") else redirect("qa:pair", pk=pk)
+    if request.POST.get("action") == "withdraw":
+        r = pair.accepted_review
+        if r:
+            r.withdrawn = True
+            r.save(update_fields=["withdrawn"])
+            audit.log("review_withdrawn", f"Review of {pair} by {r.reviewed_by} withdrawn", pair=pair)
+            messages.info(request, "The review was withdrawn. The pair shows Review again.")
+        return back
+    who = (request.POST.get("reviewed_by") or "").strip()[:200]
+    comment = (request.POST.get("comment") or "").strip()
+    if not pair.needs_review:
+        messages.info(request, "Only a pair marked Review can be marked as reviewed.")
+    elif not who:
+        messages.info(request, "Enter your initials next to the Reviewed button.")
+    else:
+        reasons = list((pair.dose_reasons if pair.dose_status else pair.status_reasons) or [])
+        PairReview.objects.create(pair=pair, reviewed_by=who, comment=comment, reasons=reasons)
+        audit.log("reviewed", f"{pair} reviewed by {who}" + (f": {comment}" if comment else ""), {"reasons": reasons}, pair)
+        messages.success(request, "Marked as reviewed.")
+    return back
 
 
 @require_POST

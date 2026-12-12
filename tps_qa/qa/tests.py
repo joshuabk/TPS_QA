@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from django.test import Client, TestCase, override_settings
 
-from .models import Export, Pair, PlanExport, QASettings
+from .models import AuditEntry, Export, Pair, PlanExport, QASettings
 from .services import compare, pairing
 from .services.importer import import_folder, parse_calculation_logs
 from .services.synthetic import generate
@@ -141,7 +141,8 @@ class SyntheticExportTests(TestCase):
         self.assertEqual(p4.status, Pair.NOT_COMPARABLE)
         self.assertTrue(any("image" in r for r in p4.not_comparable_reasons))
         p5 = self.pair("TPS_Syn5")
-        self.assertEqual(p5.status, Pair.REVIEW)
+        self.assertEqual(p5.status, Pair.FAIL)                 # MUs are locked: a change is a failure
+        self.assertTrue(any(r.startswith("MU not unchanged") for r in p5.dose_reasons))
         self.assertAlmostEqual(p5.mu_change, 0.4, places=3)
 
     def test_fraction_pass_rule(self):
@@ -538,6 +539,11 @@ class ReportExhibitsTest(TestCase):
             self.assertEqual(sum(dr["hist_fixed"]["counts"]), dr["points"])
             self.assertLessEqual(dr["percent_within"], dr["percent_within_2x"])
             self.assertIn("profiles", dr)                      # figures only for plans outside tolerance
+            from .templatetags.qa_extras import worst_at
+            self.assertEqual(worst_at(dr), f"{dr['worst_x']:g}, {dr['worst_y']:g}, {dr['worst_z']:g}")
+            self.assertEqual(worst_at(ok.dose_result), "")     # nothing failed: no location shown
+            self.assertTrue(any(f"at x {dr['worst_x']:g}," in r for r in fail.dose_reasons))
+            self.assertContains(self.client.get(reverse("qa:overview")), f"at ({worst_at(dr)}) mm")
             self.assertNotIn("profiles", ok.dose_result)
             prof = dr["profiles"]["x"]
             self.assertIn(dr["planes_through"]["x"], prof["pos"])
@@ -598,3 +604,73 @@ class CtSectionOffTest(TestCase):
                 self.assertEqual(r.status_code, 200)
                 self.assertNotContains(r, ">CT numbers<")
                 self.assertNotContains(r, "CT numbers and density")
+
+
+class GroupSheetsTest(TestCase):
+    def test_one_report_per_group(self):
+        import tempfile
+        from django.core.management import call_command
+        from django.urls import reverse
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            self.client.post(reverse("qa:import"), {"folder": d})
+            r = self.client.get(reverse("qa:group_sheets"))
+            self.assertEqual(r.status_code, 200)
+            sheets = {s["g"]["group"]: s for s in r.context["sheets"]}
+            self.assertEqual(len(sheets), 5)
+            res = lambda grp: {t["name"]: t["result"] for t in sheets[grp]["tests"]}      # noqa: E731
+            self.assertEqual(sheets["TPS_Syn1"]["status"], "pass")
+            self.assertEqual(set(res("TPS_Syn1").values()) - {"na"}, {"pass"})
+            self.assertEqual(res("TPS_Syn2")["Plan dose unchanged"], "fail")
+            self.assertEqual(res("TPS_Syn2")["Dose of each field unchanged"], "fail")
+            self.assertEqual(res("TPS_Syn2")["MU unchanged"], "pass")
+            self.assertEqual(res("TPS_Syn5")["MU unchanged"], "fail")
+            self.assertEqual(sheets["TPS_Syn5"]["status"], "fail")
+            self.assertEqual(sheets["TPS_Syn4"]["status"], "review")       # could not be compared
+            v = sheets["TPS_Syn2"]["verify"][0]["points"]
+            self.assertEqual([p["why"] for p in v], ["largest difference", "highest dose"])
+            self.assertContains(r, "Verify by hand in Eclipse")
+            r = self.client.get(reverse("qa:group_sheets"), {"group": "TPS_Syn2"})
+            self.assertEqual(len(r.context["sheets"]), 1)
+
+
+class PairReviewTest(TestCase):
+    def test_mark_as_reviewed(self):
+        import tempfile
+        from django.core.management import call_command
+        from django.urls import reverse
+        from .services import compare
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            self.client.post(reverse("qa:import"), {"folder": d})
+            p = Pair.objects.get(new__group="TPS_Syn1")
+            # make it a Review item, as an input difference would
+            Pair.objects.filter(pk=p.pk).update(dose_status="review", dose_reasons=["1 plan input(s) differ: Normalization."])
+            url = reverse("qa:pair_review", args=[p.pk])
+            self.assertContains(self.client.get(reverse("qa:pair", args=[p.pk])), 'placeholder="Initials"')
+            self.assertContains(self.client.get(reverse("qa:overview")), 'placeholder="Initials"')
+            self.client.post(url, {"reviewed_by": ""})                                  # initials are required
+            self.assertEqual(Pair.objects.get(pk=p.pk).dose_status_shown, "review")
+            self.client.post(url, {"reviewed_by": "J. Physicist"})
+            p = Pair.objects.get(pk=p.pk)
+            self.assertEqual(p.dose_status_shown, "reviewed")
+            self.assertEqual(p.dose_status, "review")                                   # the result itself is untouched
+            self.assertIn("J. Physicist", p.dose_reasons_shown[-1])
+            self.assertTrue(AuditEntry.objects.filter(action="reviewed").exists())
+            for name in ("qa:overview", "qa:groups", "qa:group_sheets", "qa:mppg"):
+                r = self.client.get(reverse(name))
+                self.assertContains(r, "Reviewed")
+                self.assertContains(r, "J. Physicist")
+            groups = {g["group"]: g for g in self.client.get(reverse("qa:groups")).context["all_groups"]}
+            self.assertEqual(groups["TPS_Syn1"]["status"], "pass")
+            # a failing pair cannot be reviewed away
+            f = Pair.objects.get(new__group="TPS_Syn2")
+            self.client.post(reverse("qa:pair_review", args=[f.pk]), {"reviewed_by": "J", "comment": "c"})
+            self.assertEqual(Pair.objects.get(pk=f.pk).dose_status_shown, "fail")
+            # the review lapses when the reasons change, and can be withdrawn
+            Pair.objects.filter(pk=p.pk).update(dose_reasons=["2 plan input(s) differ: Normalization, Image."])
+            self.assertEqual(Pair.objects.get(pk=p.pk).dose_status_shown, "review")
+            Pair.objects.filter(pk=p.pk).update(dose_reasons=["1 plan input(s) differ: Normalization."])
+            self.assertEqual(Pair.objects.get(pk=p.pk).dose_status_shown, "reviewed")
+            self.client.post(url, {"action": "withdraw"})
+            self.assertEqual(Pair.objects.get(pk=p.pk).dose_status_shown, "review")

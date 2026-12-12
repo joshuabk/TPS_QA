@@ -41,6 +41,11 @@ class QASettings(models.Model):
         default=2.0, verbose_name="High-gradient limit (% of maximum per mm)",
         help_text="Points where the reference dose changes by at least this much per mm count as high-gradient "
                   "(penumbra, build-up, field edges) and are reported separately.")
+    flag_not_recalculated = models.BooleanField(
+        default=False, verbose_name="Mark pairs for review when the new plan does not look recalculated",
+        help_text="When ticked, a pair gets 'Review' if Eclipse's calculation logs show the same algorithm version "
+                  "or the same calculation time for the reference and the new plan. Leave unticked to check "
+                  "this yourself; the calculation times and algorithm versions are always shown.")
     worst_points_shown = models.PositiveIntegerField(default=25)
     hand_check_points = models.PositiveIntegerField(
         default=6, help_text="How many points per plan pair are put on the hand-check sheet.")
@@ -95,6 +100,7 @@ class QASettings(models.Model):
             "low_dose_percent": self.low_dose_percent,
             "field_sum_limit_percent": self.field_sum_limit_percent,
             "high_gradient_percent_per_mm": self.high_gradient_percent_per_mm,
+            "flag_not_recalculated": self.flag_not_recalculated,
             "worst_points_shown": self.worst_points_shown,
             "hand_check_points": self.hand_check_points,
         }
@@ -552,12 +558,37 @@ Pair.ct_status = property(_pair_ct_status)
 Pair.ct_reasons = property(_pair_ct_reasons)
 
 
-def _pair_dose_status_shown(self):
+def _pair_dose_status_base(self):
     return self.dose_status or self.status
 
 
+def _pair_dose_reasons_base(self):
+    return list((self.dose_reasons if self.dose_status else self.status_reasons) or [])
+
+
+def _pair_accepted_review(self):
+    """The physicist's review that covers the current 'Review' reasons of this pair, or None.
+    A review lapses by itself when the reasons change (for example after comparing again with other results)."""
+    if not hasattr(self, "_accepted_review"):
+        self._accepted_review = None
+        if self.pk and _pair_dose_status_base(self) == Pair.REVIEW:
+            latest = self.reviews.order_by("-reviewed_at").first()
+            if latest is not None and not latest.withdrawn and list(latest.reasons or []) == _pair_dose_reasons_base(self):
+                self._accepted_review = latest
+    return self._accepted_review
+
+
+def _pair_dose_status_shown(self):
+    return "reviewed" if _pair_accepted_review(self) else _pair_dose_status_base(self)
+
+
 def _pair_dose_reasons_shown(self):
-    return self.dose_reasons if self.dose_status else self.status_reasons
+    reasons = _pair_dose_reasons_base(self)
+    r = _pair_accepted_review(self)
+    if r:
+        reasons.append(f"Reviewed by {r.reviewed_by} on {r.reviewed_at:%Y-%m-%d %H:%M}"
+                       + (f": {r.comment}" if r.comment else ""))
+    return reasons
 
 
 Pair.constraint_status = property(_pair_constraint_status)
@@ -567,7 +598,10 @@ Pair.constraint_largest_pct = property(_pair_constraint_largest_pct)
 Pair.constraint_tol = property(_pair_constraint_tol)
 Pair.dose_status_shown = property(_pair_dose_status_shown)
 Pair.dose_reasons_shown = property(_pair_dose_reasons_shown)
+Pair.accepted_review = property(_pair_accepted_review)
+Pair.needs_review = property(lambda self: _pair_dose_status_base(self) == Pair.REVIEW)
 Pair.STATUS_LABELS = dict(Pair.STATUS_CHOICES)
+Pair.STATUS_LABELS["reviewed"] = "Reviewed"
 
 
 class ConstraintComparison(models.Model):
@@ -627,6 +661,23 @@ class SignOff(models.Model):
 
     def __str__(self):
         return f"{self.physicist}, {self.signed_on}"
+
+
+class PairReview(models.Model):
+    """A physicist's record that the 'Review' items of a pair were looked at and accepted, with the reason."""
+
+    pair = models.ForeignKey(Pair, on_delete=models.CASCADE, related_name="reviews")
+    reviewed_by = models.CharField(max_length=200)
+    comment = models.TextField(blank=True)
+    reviewed_at = models.DateTimeField(auto_now_add=True)
+    reasons = models.JSONField(default=list)        # the review reasons this record covers, as they stood
+    withdrawn = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-reviewed_at"]
+
+    def __str__(self):
+        return f"{self.pair}: reviewed by {self.reviewed_by}"
 
 
 class HandCheck(models.Model):

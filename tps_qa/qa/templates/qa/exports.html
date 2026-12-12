@@ -1,8 +1,8 @@
 {% extends "qa/base.html" %}
-{% block title %}Exports — TPS QA{% endblock %}
+{% block title %}Files — TPS QA{% endblock %}
 {% block content %}
-<h1>Imported exports</h1>
-<p class="muted">Each row is one plan in one export run, with the files the script wrote for it. Use “reference” and “new” to start a pair by hand.</p>
+<h1>Files</h1>
+<p class="muted">Each row is one plan in one export run, with the files the Eclipse script wrote for it. Use “reference” and “new” to start a pair by hand.</p>
 <table><thead><tr><th class="l">Plan</th><th class="l">Exported</th><th class="l">Time in export</th><th class="l">Last calculated</th><th class="l">Eclipse version</th><th class="l">Algorithm builds</th><th>Order</th><th class="l">Image</th><th>Total MU</th><th class="l">Files</th><th class="l noprint">Pair by hand</th></tr></thead>
 <tbody>
 {% for group, items in groups.items %}

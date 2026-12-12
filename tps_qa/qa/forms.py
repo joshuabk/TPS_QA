@@ -14,7 +14,7 @@ class SettingsForm(forms.ModelForm):
     class Meta:
         model = QASettings
         fields = ["dose_tolerance_percent", "difference_mode", "pass_rule", "pass_fraction_percent",
-                  "high_dose_percent", "low_dose_percent", "field_sum_limit_percent", "high_gradient_percent_per_mm", "worst_points_shown", "hand_check_points",
+                  "high_dose_percent", "low_dose_percent", "field_sum_limit_percent", "high_gradient_percent_per_mm", "flag_not_recalculated", "worst_points_shown", "hand_check_points",
                   "upgrade_date", "checksum_note", "default_export_folder"]
         widgets = {"default_export_folder": forms.TextInput(attrs={"size": 60}),
                    "upgrade_date": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"),

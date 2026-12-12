@@ -730,8 +730,9 @@ def run_pair(pair, settings_obj=None):
     plan_diffs = [d for d in pair.input_differences if d["differs"] and d["category"] == "plan"]
     pair.input_difference_count = len(plan_diffs)
     pair.mu_change = (n.total_mu - o.total_mu) if (o.total_mu is not None and n.total_mu is not None) else None
-    for note in recalculation_evidence(o, n):
-        review.append(note)
+    if settings.get("flag_not_recalculated"):       # off by default: the physicist checks this by eye
+        for note in recalculation_evidence(o, n):
+            review.append(note)
 
     od, nd = o.dose_export, n.dose_export
     pair.dose_result = {}
@@ -764,7 +765,9 @@ def run_pair(pair, settings_obj=None):
                 pair.points_outside_tolerance = dr.get("points_outside")
                 if dr.get("passes") is False:
                     fail.append(f"{dr['points_outside']} dose point(s) outside {settings['dose_tolerance_percent']}%"
-                                f" (largest {dr['max_abs_pct']:.3g}%, {dr['max_signed_diff_cgy']:+.2f} cGy).")
+                                f" (largest {dr['max_abs_pct']:.3g}%, {dr['max_signed_diff_cgy']:+.2f} cGy"
+                                + (f" at x {dr['worst_x']:g}, y {dr['worst_y']:g}, z {dr['worst_z']:g} mm"
+                                   if dr.get("worst_x") is not None else "") + ").")
                 fields = dr.get("fields") or {}
                 if fields.get("skipped_reason"):
                     review.append("Field doses: " + fields["skipped_reason"] + ".")
@@ -820,6 +823,10 @@ def run_pair(pair, settings_obj=None):
         if cs["volumes_changed"]:
             c_review.append(f"{cs['volumes_changed']} structure volume(s) changed.")
 
+    mu_diffs = [d for d in plan_diffs if d["item"] == "Total MU" or d["item"].startswith("MU, field")]
+    if mu_diffs:        # MUs are locked in a recalculation: any change is a failure, not something to review
+        fail.append("MU not unchanged: " + ", ".join(f"{d['item']} {d['old']} → {d['new']}" for d in mu_diffs[:6])
+                    + ("…" if len(mu_diffs) > 6 else "") + ".")
     if plan_diffs:
         review.append(f"{len(plan_diffs)} plan input(s) differ: " + ", ".join(d["item"] for d in plan_diffs[:6])
                       + ("…" if len(plan_diffs) > 6 else "") + ".")

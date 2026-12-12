@@ -15,7 +15,7 @@
   <thead><tr><th class="l">Machine group (course)</th><th class="l">Linac</th><th class="l">Beam energies in the plans</th><th>Plans compared</th><th>Pass</th><th>Review</th><th>Fail</th><th>Not comparable</th><th>Fields compared</th><th>Fields passed</th><th>Fields failed</th><th class="l">Group result</th></tr></thead>
   <tbody>{% for g in all_groups %}
     <tr class="{% if g.status == 'fail' %}bad{% elif g.status == 'review' %}diff{% endif %}"><td class="l"><a href="{% url 'qa:groups' %}?group={{ g.group|urlencode:"" }}"><b>{{ g.group }}</b></a></td><td class="l">{% if g.linac_type or g.machines %}{% if g.linac_type %}<b>{{ g.linac_type }}</b>{% endif %}{% if g.machines %}{% if g.linac_type %}<br>{% endif %}<span class="muted small">{{ g.machines|join:", " }}</span>{% endif %}{% else %}—{% endif %}</td><td class="l">{{ g.energies|join:", "|default:"—" }}</td>
-      <td>{{ g.total }}</td><td>{{ g.n.pass }}</td><td>{{ g.n.review|add:g.n.pending }}</td><td>{{ g.n.fail }}</td><td>{{ g.n.not_comparable }}</td>
+      <td>{{ g.total }}</td><td>{{ g.n.pass }}{% if g.n.reviewed %} + {{ g.n.reviewed }} reviewed{% endif %}</td><td>{{ g.n.review|add:g.n.pending }}</td><td>{{ g.n.fail }}</td><td>{{ g.n.not_comparable }}</td>
       <td>{{ g.fields }}</td><td>{{ g.fields_pass }}</td><td>{{ g.fields_fail }}</td>
       <td class="l"><span class="badge {{ g.status }}">{{ g.label }}</span></td></tr>
   {% empty %}<tr><td class="l" colspan="12">No plans in this import yet.</td></tr>{% endfor %}</tbody>
@@ -33,7 +33,7 @@
 
 {% for g in groups %}
 <h2 style="page-break-before:auto">{{ g.group }}{% if g.linac_type %}: {{ g.linac_type }}{% endif %}{% if g.machines %} <span class="note">{{ g.machines|join:", " }}</span>{% endif %} &nbsp;<span class="badge {{ g.status }}">{{ g.label }}</span>
-  <span class="note">{{ g.total }} plan(s) compared: {{ g.n.pass }} pass, {{ g.n.review|add:g.n.pending }} review, {{ g.n.fail }} fail{% if g.n.not_comparable %}, {{ g.n.not_comparable }} not comparable{% endif %}; {{ g.fields }} field(s): {{ g.fields_pass }} pass, {{ g.fields_fail }} fail{% if g.fields_skipped %}, {{ g.fields_skipped }} not compared{% endif %}</span></h2>
+  <span class="note">{{ g.total }} plan(s) compared: {{ g.n.pass }} pass,{% if g.n.reviewed %} {{ g.n.reviewed }} reviewed and accepted,{% endif %} {{ g.n.review|add:g.n.pending }} review, {{ g.n.fail }} fail{% if g.n.not_comparable %}, {{ g.n.not_comparable }} not comparable{% endif %}; {{ g.fields }} field(s): {{ g.fields_pass }} pass, {{ g.fields_fail }} fail{% if g.fields_skipped %}, {{ g.fields_skipped }} not compared{% endif %}</span></h2>
 {% if g.pairs %}
 <table>
   <thead><tr><th class="l">Plan / field</th><th class="l">Energy</th><th class="l">Reference calculated</th><th class="l">New calculated</th>
@@ -46,7 +46,7 @@
       <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.old.upgrade_side %} <span class="tag {{ p.old.upgrade_side }}">{{ p.old.upgrade_side }}</span>{% endif %}</td>
       <td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.new.upgrade_side %} <span class="tag {{ p.new.upgrade_side }}">{{ p.new.upgrade_side }}</span>{% endif %}</td>
       <td>{{ dr.points|default:"—" }}</td>
-      <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }} / {{ dr.max_signed_diff_cgy|cgy }}{% else %}—{% endif %}</td>
+      <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }} / {{ dr.max_signed_diff_cgy|cgy }}{% if dr|worst_at %}<br><span class="small notmet">at ({{ dr|worst_at }}) mm</span>{% endif %}{% else %}—{% endif %}</td>
       <td class="nowrap">{% if dr.points %}{{ dr.mean_pct|pct:3 }}{% else %}—{% endif %}</td>
       <td>{% if dr.points %}{{ dr.points_outside }}{% else %}—{% endif %}</td>
       <td>{{ dr.gradient.points|default_if_none:"—" }}</td><td class="nowrap">{% if dr.gradient.points %}{{ dr.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
@@ -57,7 +57,7 @@
       <td class="l">{{ f.field }}</td><td class="l">{{ f.energy|default:"—" }}</td>
 <td class="l muted" colspan="2">field{% if f.old_mu != f.new_mu %} <b class="notmet">MU {{ f.old_mu|num:2 }} → {{ f.new_mu|num:2 }}</b>{% endif %}</td>
       <td>{{ f.points|default:"—" }}</td>
-      <td class="nowrap">{% if f.points %}{{ f.max_signed_pct|pct }} / {{ f.max_signed_diff_cgy|cgy }}{% else %}—{% endif %}</td>
+      <td class="nowrap">{% if f.points %}{{ f.max_signed_pct|pct }} / {{ f.max_signed_diff_cgy|cgy }}{% if f|worst_at %}<br><span class="small notmet">at ({{ f|worst_at }}) mm</span>{% endif %}{% else %}—{% endif %}</td>
       <td class="nowrap">{% if f.points %}{{ f.mean_pct|pct:3 }}{% else %}—{% endif %}</td>
       <td>{% if f.points %}{{ f.points_outside }}{% else %}—{% endif %}</td>
       <td>{{ f.gradient.points|default_if_none:"—" }}</td><td class="nowrap">{% if f.gradient.points %}{{ f.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>

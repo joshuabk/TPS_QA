@@ -94,3 +94,18 @@ def svg_fixed_histogram(hist):
 @register.simple_tag
 def svg_profile(prof, axis, tol):
     return mark_safe(svg.profile(prof or {}, axis, tol))
+
+
+@register.filter
+def worst_at(dr):
+    """'x, y, z' (mm) of the point with the largest difference, only when the result has points outside tolerance."""
+    if not isinstance(dr, dict) or not dr.get("points_outside"):
+        return ""
+    if dr.get("worst_x") is not None:
+        c = (dr["worst_x"], dr["worst_y"], dr["worst_z"])
+    elif dr.get("planes_through"):
+        pt = dr["planes_through"]
+        c = (pt.get("x"), pt.get("y"), pt.get("z"))
+    else:
+        return ""
+    return ", ".join(f"{float(v):g}" for v in c)

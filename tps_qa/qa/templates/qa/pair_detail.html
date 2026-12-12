@@ -8,6 +8,13 @@
   <span class="muted">{{ pair.get_how_paired_display }}. Compared {{ pair.compared_at|date:"Y-m-d H:i" }} with tolerance
   {{ s.dose_tolerance_percent }} % {{ mode_label }}, pass rule “{% if s.pass_rule == 'all' %}every point within tolerance{% else %}{{ s.pass_fraction_percent }} % of points{% endif %}”.</span></p>
 {% if pair.dose_reasons_shown %}<ul class="reasons">{% for r in pair.dose_reasons_shown %}<li>{{ r|refword }}</li>{% endfor %}</ul>{% endif %}
+{% if pair.accepted_review %}
+<form class="noprint" method="post" action="{% url 'qa:pair_review' pair.pk %}">{% csrf_token %}<input type="hidden" name="action" value="withdraw"><button class="light" type="submit">Withdraw this review</button></form>
+{% elif pair.needs_review %}
+<form class="noprint" method="post" action="{% url 'qa:pair_review' pair.pk %}" style="margin:8px 0">{% csrf_token %}
+  <input type="text" name="reviewed_by" size="6" maxlength="12" placeholder="Initials" required aria-label="Your initials">
+  <button type="submit">Reviewed</button>
+</form>{% endif %}
 {% if pair.error %}<div class="err">{{ pair.error|refword }}</div>{% endif %}
 {% if pair.note %}<p class="muted">Note: {{ pair.note }}</p>{% endif %}
 
@@ -64,7 +71,7 @@
   Grids can only be compared point by point on the same image, structure set, spacing and body structure.</div>
 {% elif dr.points %}
 <div class="cards">
-  <div class="card"><div class="k">Largest difference</div><div class="v">{{ dr.max_signed_pct|pct }}</div><div class="s">{{ dr.max_signed_diff_cgy|cgy }} at that point; largest in cGy anywhere {{ dr.largest_cgy_signed|cgy }}</div></div>
+  <div class="card"><div class="k">Largest difference</div><div class="v">{{ dr.max_signed_pct|pct }}</div><div class="s">{% if dr.planes_through %}at <b{% if dr.points_outside %} class="notmet"{% endif %}>({{ dr.planes_through.x }}, {{ dr.planes_through.y }}, {{ dr.planes_through.z }}) mm</b>; {% endif %}{{ dr.max_signed_diff_cgy|cgy }} at that point; largest in cGy anywhere {{ dr.largest_cgy_signed|cgy }}</div></div>
   <div class="card"><div class="k">Mean difference</div><div class="v">{{ dr.mean_pct|pct:3 }}</div><div class="s">{{ dr.mean_diff_cgy|cgy:3 }}; mean absolute {{ dr.mean_abs_pct|apct:3 }} / {{ dr.mean_abs_diff_cgy|acgy:3 }}</div></div>
   <div class="card"><div class="k">Within {{ s.dose_tolerance_percent }} %</div><div class="v">{{ dr.percent_within|apct }}</div><div class="s">{{ dr.points_outside }} of {{ dr.points }} points outside</div></div>
   <div class="card"><div class="k">Identical points</div><div class="v">{{ dr.points_identical }}</div><div class="s">of {{ dr.points_both }} in both files (equal to 0.01 cGy)</div></div>

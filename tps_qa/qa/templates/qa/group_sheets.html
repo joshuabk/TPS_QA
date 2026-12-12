@@ -1,0 +1,79 @@
+{% extends "qa/base.html" %}
+{% load qa_extras %}
+{% block title %}Machine group reports {{ now|date:"Y-m-d" }}{% endblock %}
+{% block head %}<style>
+  .sheet { page-break-after: always; margin-bottom: 40px; padding-bottom: 20px; border-bottom: 3px double #c9d1da; }
+  .sheet:last-child { page-break-after: auto; border-bottom: 0; }
+  .verdict { border-radius: 6px; padding: 10px 16px; font-size: 16px; font-weight: 700; margin: 10px 0; border: 1px solid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .verdict.pass { color: #1e7f4f; background: #e6f4ec; border-color: #b7dfc8; }
+  .verdict.fail { color: #b4232c; background: #fdecec; border-color: #f1b8bc; }
+  .verdict.review { color: #8a5a00; background: #fff4d6; border-color: #f0d68c; }
+  .verdict.reviewed { color: #1f5a94; background: #e7f0fa; border-color: #b9d2ec; }
+  .box { display: inline-block; width: 78px; height: 20px; border: 1px solid #1a2332; vertical-align: middle; }
+  .tick { display: inline-block; width: 14px; height: 14px; border: 1px solid #1a2332; vertical-align: middle; }
+  .badge.na { background: #eef1f4; color: #4a5568; }
+  @media print { .sheet { border-bottom: 0; margin-bottom: 0; } }
+</style>{% endblock %}
+{% block content %}
+<div class="noprint" style="display:flex;justify-content:space-between;align-items:flex-end">
+  <div><h1>Machine group reports</h1>
+  <p class="muted">One report per machine group, each starting on a new page when printed: the essential tests, every plan, and points to verify in Eclipse.
+    {% if only %}<a href="{% url 'qa:group_sheets' %}">Show all groups</a>{% else %}Print one group only: {% for g in all_groups %}<a href="{% url 'qa:group_sheets' %}?group={{ g.group|urlencode:"" }}">{{ g.group }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}</p></div>
+  <div><button onclick="window.print()">Print</button></div>
+</div>
+
+{% for sh in sheets %}{% with g=sh.g %}
+<div class="sheet">
+<div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #16324f;padding-bottom:8px">
+  <div><div class="muted small" style="text-transform:uppercase;letter-spacing:.08em">TPS QA after upgrade &middot; recalculation of reference plans (AAPM MPPG 5.b section 9)</div>
+    <h1 style="margin:2px 0">{{ g.group }}{% if g.linac_type %}: {{ g.linac_type }}{% endif %}</h1>
+    <div class="muted">{% if g.machines %}Machine: {{ g.machines|join:", " }} &middot; {% endif %}Energies: {{ g.energies|join:", "|default:"—" }} &middot;
+      Eclipse {{ sh.old_versions|join:", " }} (reference) → {{ sh.new_versions|join:", " }} (new){% if settings.upgrade_date %} &middot; upgrade {{ settings.upgrade_date|date:"Y-m-d" }}{% endif %}</div></div>
+  <div class="muted small" style="text-align:right">Prepared {{ now|date:"Y-m-d H:i" }}<br>App version {{ app_version }}</div>
+</div>
+<div class="verdict {{ sh.status }}">{{ sh.label }}: {{ sh.text }}</div>
+
+<h2>1. Essential tests</h2>
+<table>
+  <thead><tr><th class="l" style="width:19%">Test</th><th class="l" style="width:31%">What must be true</th><th class="l" style="width:9%">Result</th><th class="l">What was found</th></tr></thead>
+  <tbody>{% for t in sh.tests %}
+    <tr class="{% if t.result == 'fail' %}bad{% elif t.result == 'review' %}diff{% endif %}"><td class="l"><b>{{ t.name }}</b></td><td class="l">{{ t.requirement }}</td>
+      <td class="l"><span class="badge {{ t.result }}" style="min-width:70px">{{ t.label }}</span></td><td class="l">{{ t.evidence }}</td></tr>
+  {% endfor %}</tbody>
+</table>
+
+<h2>2. Each plan</h2>
+{% if g.pairs %}<table>
+  <thead><tr><th class="l">Plan (reference → new)</th><th class="l">Reference calculated</th><th class="l">New calculated</th><th>Dose points</th><th>Largest difference</th><th>Points outside {{ settings.dose_tolerance_percent }} %</th><th>Fields within tolerance</th><th class="l">Result</th></tr></thead>
+  <tbody>{% for p in g.pairs %}{% with dr=p.dose_result %}
+    <tr class="{% if p.dose_status_shown == 'fail' %}bad{% elif p.dose_status_shown != 'pass' %}diff{% endif %}">
+      <td class="l">{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}</td>
+      <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}</td><td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}</td>
+      <td>{{ dr.points|default:"—" }}</td>
+      <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }} / {{ dr.max_signed_diff_cgy|cgy }}{% if dr|worst_at %}<br><span class="small notmet">at ({{ dr|worst_at }}) mm</span>{% endif %}{% else %}—{% endif %}</td>
+      <td>{% if dr.points %}{{ dr.points_outside }}{% else %}—{% endif %}</td>
+      <td>{% if p.field_rows %}{{ p.fields_ok }} of {{ p.field_rows|length }}{% else %}—{% endif %}</td>
+      <td class="l"><span class="badge {{ p.dose_status_shown }}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</span></td></tr>
+    {% if p.dose_reasons_shown %}<tr><td class="l small" colspan="8"><span class="muted">Why:</span> {% for r in p.dose_reasons_shown %}{{ r|refword }}{% if not forloop.last %} &nbsp;•&nbsp; {% endif %}{% endfor %}</td></tr>{% endif %}
+  {% endwith %}{% endfor %}</tbody>
+</table>{% else %}<p class="muted">No plan in this group has a reference and a new calculation to compare.</p>{% endif %}
+
+<h2>3. Verify by hand in Eclipse <span class="note">two points per plan: the largest difference and the highest dose</span></h2>
+{% if sh.verify %}
+<p class="small">Open each plan in Eclipse, place the point-dose tool at the position shown, and write the dose you read in the box. It should match the “App” number next to it. Positions are DICOM patient coordinates in mm. Tick the last box when both readings agree.</p>
+<table>
+  <thead><tr><th class="l">Plan</th><th class="l">Point</th><th>x (mm)</th><th>y (mm)</th><th>z (mm)</th><th>App: reference (cGy)</th><th class="l">Eclipse: reference</th><th>App: new (cGy)</th><th class="l">Eclipse: new</th><th>App: difference</th><th>Agrees</th></tr></thead>
+  <tbody>{% for v in sh.verify %}{% for pt in v.points %}
+    <tr>{% if forloop.first %}<td class="l" rowspan="{{ v.points|length }}">{{ v.pair.old.plan }}{% if v.pair.old.plan != v.pair.new.plan %}<br>→ {{ v.pair.new.plan }}{% endif %}<br><a class="noprint small" href="{% url 'qa:pair_check' v.pair.pk %}">full hand-check sheet</a></td>{% endif %}
+      <td class="l">{{ pt.why|capfirst }}</td><td>{{ pt.x }}</td><td>{{ pt.y }}</td><td>{{ pt.z }}</td>
+      <td>{{ pt.old|floatformat:2|default:"below threshold" }}</td><td class="l"><span class="box"></span></td>
+      <td>{{ pt.new|floatformat:2|default:"below threshold" }}</td><td class="l"><span class="box"></span></td>
+      <td class="nowrap">{{ pt.diff_cgy|cgy }}{% if pt.pct is not None %} / {{ pt.pct|pct }}{% endif %}</td><td><span class="tick"></span></td></tr>
+  {% endfor %}{% endfor %}</tbody>
+</table>
+<p class="muted small">An Eclipse reading can differ from the export in the last digit, because Eclipse shows fewer decimals and may interpolate between dose voxels. More points, the line of the export file each number came from, and file fingerprints are on each plan's full hand-check sheet in the app.</p>
+{% else %}<p class="muted">No compared plans, so no points to verify.</p>{% endif %}
+
+</div>
+{% endwith %}{% empty %}<p class="muted">No plans in this import yet.</p>{% endfor %}
+{% endblock %}

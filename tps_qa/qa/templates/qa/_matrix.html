@@ -3,7 +3,7 @@
   <thead><tr><th class="l">Plan</th>{% for g in matrix.groups %}<th>{{ g.group }}{% if g.linac_type %}<br><span class="small" style="font-weight:400">{{ g.linac_type }}</span>{% endif %}</th>{% endfor %}</tr></thead>
   <tbody>
   {% for row in matrix.rows %}<tr><td class="l">{{ row.plan }}</td>
-    {% for p in row.cells %}{% if p %}<td class="nowrap {% if p.dose_status_shown == 'fail' %}cellbad{% elif p.dose_status_shown == 'pass' %}cellok{% else %}cellrev{% endif %}">{% if p.dose_result.points %}<a href="{% url 'qa:pair' p.pk %}">{{ p.dose_result.max_signed_pct|pct }}</a><br><span class="muted small">{{ p.dose_result.max_signed_diff_cgy|cgy }}</span>{% else %}<a href="{% url 'qa:pair' p.pk %}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</a>{% endif %}</td>{% else %}<td class="muted">—</td>{% endif %}{% endfor %}</tr>
+    {% for p in row.cells %}{% if p %}<td class="nowrap {% if p.dose_status_shown == 'fail' %}cellbad{% elif p.dose_status_shown == 'pass' %}cellok{% else %}cellrev{% endif %}">{% if p.dose_result.points %}<a href="{% url 'qa:pair' p.pk %}">{{ p.dose_result.max_signed_pct|pct }}</a><br><span class="muted small">{{ p.dose_result.max_signed_diff_cgy|cgy }}</span>{% if p.dose_result|worst_at %}<br><span class="small notmet">at ({{ p.dose_result|worst_at }}) mm</span>{% endif %}{% else %}<a href="{% url 'qa:pair' p.pk %}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</a>{% endif %}</td>{% else %}<td class="muted">—</td>{% endif %}{% endfor %}</tr>
   {% empty %}<tr><td class="l" colspan="{{ matrix.groups|length|add:1 }}">No plans compared yet.</td></tr>{% endfor %}
   </tbody>
   {% if matrix.rows %}<tfoot>

@@ -41,6 +41,7 @@
            font-weight: 600; border: 1px solid; white-space: nowrap; }
   .badge.pass { color: #1e7f4f; background: #e6f4ec; border-color: #b7dfc8; }
   .badge.fail { color: #b4232c; background: #fdecec; border-color: #f1b8bc; }
+  .badge.reviewed { color: #1f5a94; background: #e7f0fa; border-color: #b9d2ec; }
   .badge.review { color: #8a5a00; background: #fff4d6; border-color: #f0d68c; }
   .badge.not_comparable, .badge.pending { color: #4a5568; background: #eef1f5; border-color: #cfd6de; }
   .met { color: #1e7f4f; font-weight: 600; } .notmet { color: #b4232c; font-weight: 600; }
@@ -95,13 +96,14 @@
 <body>
 <div class="toolbar">
   <span class="title">TPS QA &middot; recalculation comparison</span>
+  <a href="{% url 'qa:import' %}">Import</a>
   <a href="{% url 'qa:overview' %}" class="{% if section == 'dose' %}on{% endif %}">Dose grids</a>
   <a href="{% url 'qa:constraints' %}" class="{% if section == 'constraints' %}on{% endif %}">Constraints</a>
   {% if ct_section %}<a href="{% url 'qa:ct' %}" class="{% if section == 'ct' %}on{% endif %}">CT numbers</a>{% endif %}
-  <a href="{% url 'qa:import' %}">Import</a>
-  <a href="{% url 'qa:exports' %}">Exports</a>
+  <a href="{% url 'qa:exports' %}">Files</a>
   <a href="{% url 'qa:manual_pair' %}">Pair by hand</a>
   <a href="{% url 'qa:groups' %}" class="{% if section == 'groups' %}on{% endif %}">Machine groups</a>
+  <a href="{% url 'qa:group_sheets' %}" class="{% if section == 'sheets' %}on{% endif %}">Group reports</a>
   <a href="{% url 'qa:mppg' %}" class="{% if section == 'mppg' %}on{% endif %}">MPPG 5.b</a>
   <a href="{% url 'qa:report' %}">QA report</a>
   <a href="{% url 'qa:summary_csv' %}">CSV</a>
