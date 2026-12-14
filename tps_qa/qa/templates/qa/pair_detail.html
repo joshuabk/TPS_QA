@@ -15,6 +15,7 @@
   <input type="text" name="reviewed_by" size="6" maxlength="12" placeholder="Initials" required aria-label="Your initials">
   <button type="submit">Reviewed</button>
 </form>{% endif %}
+{% if pair.same_calc_time %}<div class="warn"><b>Warning: the reference and the new plan have the same calculation time ({{ pair.new.calc_time|date:"Y-m-d H:i" }}).</b> The new plan was most likely copied with its dose and not recalculated, so a zero difference here proves nothing.</div>{% endif %}
 {% if pair.error %}<div class="err">{{ pair.error|refword }}</div>{% endif %}
 {% if pair.note %}<p class="muted">Note: {{ pair.note }}</p>{% endif %}
 

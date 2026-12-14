@@ -674,3 +674,25 @@ class PairReviewTest(TestCase):
             self.assertEqual(Pair.objects.get(pk=p.pk).dose_status_shown, "reviewed")
             self.client.post(url, {"action": "withdraw"})
             self.assertEqual(Pair.objects.get(pk=p.pk).dose_status_shown, "review")
+
+
+class SameCalcTimeWarningTest(TestCase):
+    def test_warning_when_new_plan_has_the_reference_calculation_time(self):
+        import tempfile
+        from django.core.management import call_command
+        from django.urls import reverse
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            self.client.post(reverse("qa:import"), {"folder": d})
+            self.assertFalse(any(p.same_calc_time for p in Pair.objects.all()))
+            for name in ("qa:overview", "qa:groups", "qa:group_sheets", "qa:mppg"):
+                self.assertNotContains(self.client.get(reverse(name)), "same time as reference")
+            p = Pair.objects.get(new__group="TPS_Syn1")
+            PlanExport.objects.filter(pk=p.new_id).update(log_calculated=p.old.log_calculated)
+            p = Pair.objects.get(pk=p.pk)
+            self.assertTrue(p.same_calc_time)
+            self.assertEqual(p.dose_status_shown, "pass")                 # a warning only: the result is unchanged
+            for name in ("qa:overview", "qa:groups", "qa:group_sheets", "qa:mppg"):
+                r = self.client.get(reverse(name))
+                self.assertContains(r, "same time as reference")
+                self.assertContains(r, "Warning: 1 of")

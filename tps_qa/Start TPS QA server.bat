@@ -1,7 +1,10 @@
 @echo off
 rem Double-click this file to run the TPS QA app as a server for the hospital network (port 2010).
-rem Close this window to stop it. To use another port, change 2010 on the next line.
+rem Close this window to stop it.
+rem To use another port, change 2010 below. To listen on one IP address of this computer only,
+rem change 0.0.0.0 to that address (0.0.0.0 means every address this computer has).
 set TPSQA_PORT=2010
+set TPSQA_BIND=0.0.0.0
 cd /d "%~dp0"
 title TPS QA server
 if not exist ".venv\Scripts\python.exe" (

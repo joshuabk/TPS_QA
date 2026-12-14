@@ -7,6 +7,7 @@
 
 {% if settings.upgrade_date %}<p class="small">Upgrade date: <b>{{ settings.upgrade_date|date:"Y-m-d H:i" }}</b>. Each plan shows when it was last calculated and whether that was <span class="tag before">before upgrade</span> or <span class="tag after">after upgrade</span>.</p>
 {% else %}<div class="warn noprint">Enter the date of the TPS upgrade in <a href="{% url 'qa:settings' %}">Settings</a> and every plan will be labelled as calculated before or after the upgrade.</div>{% endif %}
+{% include "qa/_same_time_warning.html" %}
 <div class="cards">
   {% for label, status, n in counts %}
   <div class="card"><div class="k">{{ label }}</div><div class="v"><span class="badge {{ status }}">{{ n }}</span></div></div>
@@ -23,6 +24,7 @@
 </p>
 
 {% include "qa/_pair_rows.html" %}
+<p class="muted small">“Calculated” is the time of the latest dose calculation in Eclipse's calculation logs, which a plan keeps when it is copied. “Dose saved” is when Eclipse last saved the plan's dose, which changes when a plan is copied or saved even if it was not recalculated. A plan that was really recalculated shows a new “calculated” time.</p>
 <p class="muted small">Dose differences are new − reference. "Largest" is the point with the largest percentage difference; its difference in cGy is shown below it.
   Points present in only one file are below the other file's threshold and are compared against that threshold.</p>
 {% endblock %}

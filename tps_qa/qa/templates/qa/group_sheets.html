@@ -32,6 +32,7 @@
   <div class="muted small" style="text-align:right">Prepared {{ now|date:"Y-m-d H:i" }}<br>App version {{ app_version }}</div>
 </div>
 <div class="verdict {{ sh.status }}">{{ sh.label }}: {{ sh.text }}</div>
+{% include "qa/_same_time_warning.html" with same_time=sh.same_time same_time_of=g.pairs|length %}
 
 <h2>1. Essential tests</h2>
 <table>
@@ -48,7 +49,7 @@
   <tbody>{% for p in g.pairs %}{% with dr=p.dose_result %}
     <tr class="{% if p.dose_status_shown == 'fail' %}bad{% elif p.dose_status_shown != 'pass' %}diff{% endif %}">
       <td class="l">{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}</td>
-      <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}</td><td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}</td>
+      <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}</td><td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.same_calc_time %}<br><span class="tag sametime" title="The new plan has the same calculation time as the reference: probably a copy, not a recalculation.">same time as reference</span>{% endif %}</td>
       <td>{{ dr.points|default:"—" }}</td>
       <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }} / {{ dr.max_signed_diff_cgy|cgy }}{% if dr|worst_at %}<br><span class="small notmet">at ({{ dr|worst_at }}) mm</span>{% endif %}{% else %}—{% endif %}</td>
       <td>{% if dr.points %}{{ dr.points_outside }}{% else %}—{% endif %}</td>

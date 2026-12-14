@@ -1,0 +1,3 @@
+{% if same_time %}<div class="warn"><b>Warning: {{ same_time|length }} of {{ same_time_of }} pair(s) have the same calculation time for the reference and the new plan.</b>
+The new plan was most likely copied with its dose and not recalculated, so a zero difference there proves nothing.
+{% if same_time|length <= 12 %}Affected: {% for p in same_time %}{{ p.new.group }} / {{ p.new.plan }}{% if not forloop.last %}; {% endif %}{% endfor %}.{% else %}They are marked “same time as reference” in the tables.{% endif %}</div>{% endif %}

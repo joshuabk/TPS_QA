@@ -598,6 +598,17 @@ Pair.constraint_largest_pct = property(_pair_constraint_largest_pct)
 Pair.constraint_tol = property(_pair_constraint_tol)
 Pair.dose_status_shown = property(_pair_dose_status_shown)
 Pair.dose_reasons_shown = property(_pair_dose_reasons_shown)
+def _pair_same_calc_time(self):
+    """True when the reference and the new plan carry the same calculation time: the new plan was most likely
+    copied with its dose and not recalculated. Uses the calculation-log times when both plans have one."""
+    a, b = self.old.log_calculated, self.new.log_calculated
+    if a and b:
+        return a == b
+    a, b = _pe_calc_time(self.old), _pe_calc_time(self.new)
+    return bool(a and b and a == b)
+
+
+Pair.same_calc_time = property(_pair_same_calc_time)
 Pair.accepted_review = property(_pair_accepted_review)
 Pair.needs_review = property(lambda self: _pair_dose_status_base(self) == Pair.REVIEW)
 Pair.STATUS_LABELS = dict(Pair.STATUS_CHOICES)

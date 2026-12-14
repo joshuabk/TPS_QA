@@ -24,6 +24,7 @@
   <div class="card"><div class="k">Outside tolerance</div><div class="v"><span class="badge fail">{{ n.fail }}</span></div></div>
   <div class="card"><div class="k">Not comparable</div><div class="v"><span class="badge not_comparable">{{ n.not_comparable }}</span></div></div>
 </div>
+{% include "qa/_same_time_warning.html" %}
 {% if not settings.upgrade_date %}<div class="warn">No upgrade date is set, so this report cannot show which calculations were made before and after the upgrade. Enter it in <a href="{% url 'qa:settings' %}">Settings</a>.</div>{% endif %}
 {% if not_upgrade %}<div class="warn"><b>{{ not_upgrade|length }} pair(s) do not compare a before-upgrade calculation with an after-upgrade one</b>, so they are not evidence for this upgrade: {% for p in not_upgrade|slice:":8" %}{{ p.new.group }} / {{ p.new.plan }} ({{ p.upgrade_check }}){% if not forloop.last %}; {% endif %}{% endfor %}{% if not_upgrade|length > 8 %}; and {{ not_upgrade|length|add:"-8" }} more{% endif %}.</div>{% endif %}
 
@@ -76,7 +77,7 @@
       <td class="l">{{ p.new.group }}<br>{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}</td>
       <td class="l">{{ p.new.energies|join:", "|default:"—" }}</td>
       <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.old.upgrade_side %}<br><span class="tag {{ p.old.upgrade_side }}">{{ p.old.upgrade_side }} upgrade</span>{% endif %}</td>
-      <td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.new.upgrade_side %}<br><span class="tag {{ p.new.upgrade_side }}">{{ p.new.upgrade_side }} upgrade</span>{% endif %}</td>
+      <td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.new.upgrade_side %}<br><span class="tag {{ p.new.upgrade_side }}">{{ p.new.upgrade_side }} upgrade</span>{% endif %}{% if p.same_calc_time %}<br><span class="tag sametime" title="The new plan has the same calculation time as the reference: probably a copy, not a recalculation.">same time as reference</span>{% endif %}</td>
       <td>{{ dr.points|default:"—" }}</td>
       <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }}<br><span class="muted">{{ dr.max_signed_diff_cgy|cgy }}</span>{% if dr|worst_at %}<br><span class="small notmet">at ({{ dr|worst_at }}) mm</span>{% endif %}{% else %}—{% endif %}</td>
       <td>{% if dr.points %}{{ dr.points_outside }}{% else %}—{% endif %}</td>

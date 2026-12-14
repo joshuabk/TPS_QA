@@ -154,7 +154,7 @@ def overview(request):
     pairs = list(_visible_pairs(show_hidden))
     return render(request, "qa/overview.html", {
         "groups": _grouped_by(pairs, "dose_status_shown"), "counts": _counts_by(pairs, "dose_status_shown"),
-        "show_hidden": show_hidden, "dose_only": True, "section": "dose",
+        "show_hidden": show_hidden, "dose_only": True, "section": "dose", **_same_time(pairs),
         "settings": QASettings.get(), "n_exports": PlanExport.objects.filter(folder=current_folder()).count(),
         "last_import": ImportRun.objects.filter(folder=current_folder()).first(),
     })
@@ -361,6 +361,12 @@ def _group_results(pairs, folder):
     return out
 
 
+def _same_time(pairs):
+    """For the warning banner: the pairs whose new plan has the same calculation time as its reference."""
+    pairs = list(pairs)
+    return {"same_time": [p for p in pairs if p.same_calc_time], "same_time_of": len(pairs)}
+
+
 def _sum_hist(pairs):
     """Adds up the fixed-bin histograms of several pairs (the bins are the same for every plan)."""
     total = None
@@ -532,6 +538,7 @@ def _group_sheet(g, s):
     def versions(side):
         return sorted({getattr(p, side).eclipse_version or "(blank)" for p in pairs})
     return {"g": g, "tests": tests, "verify": verify, "status": status, "text": text,
+            "same_time": [p for p in pairs if p.same_calc_time],
             "label": {"pass": "Pass", "fail": "Fail", "review": "Review", "reviewed": "Pass (reviewed)"}[status],
             "old_versions": versions("old"), "new_versions": versions("new")}
 
@@ -556,7 +563,7 @@ def groups_report(request):
     only = request.GET.get("group")
     return render(request, "qa/groups.html", {
         "groups": [g for g in groups if not only or g["group"] == only], "all_groups": groups, "only": only,
-        "matrix": _group_matrix(groups),
+        "matrix": _group_matrix(groups), **_same_time(p for g in groups if not only or g["group"] == only for p in g["pairs"]),
         "settings": s, "now": timezone.now(), "section": "groups", "app_version": APP_VERSION,
         "totals": {k: sum(g["n"][k] for g in groups) for k in ("pass", "review", "fail", "not_comparable", "pending")},
     })
@@ -596,7 +603,7 @@ def mppg_report(request):
         p.field_rows, p.fields_skipped_reason = _field_rows(p)
     return render(request, "qa/mppg.html", {
         "group_rows": group_rows, "matrix": _group_matrix(group_rows), "hist": _sum_hist(pairs),
-        "figures": [p for p in pairs if (p.dose_result or {}).get("profiles")],
+        "figures": [p for p in pairs if (p.dose_result or {}).get("profiles")], **_same_time(pairs),
         "double_tol": f"{2 * s.dose_tolerance_percent:g}",
         "pairs": pairs, "n": n, "verdict": verdict, "settings": s, "now": timezone.now(), "section": "mppg",
         "not_upgrade": not_upgrade, "app_version": APP_VERSION,

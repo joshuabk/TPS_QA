@@ -9,6 +9,7 @@
   <div class="noprint"><button onclick="window.print()">Print</button></div>
 </div>
 
+{% include "qa/_same_time_warning.html" %}
 {% if only %}<p class="noprint"><a href="{% url 'qa:groups' %}">Show all groups</a></p>{% else %}
 <h2>Summary</h2>
 <table>
@@ -44,7 +45,7 @@
       <td class="l"><a href="{% url 'qa:pair' p.pk %}">{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}</a> <span class="muted small">whole plan</span></td>
       <td class="l">{{ p.new.energies|join:", "|default:"—" }}</td>
       <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.old.upgrade_side %} <span class="tag {{ p.old.upgrade_side }}">{{ p.old.upgrade_side }}</span>{% endif %}</td>
-      <td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.new.upgrade_side %} <span class="tag {{ p.new.upgrade_side }}">{{ p.new.upgrade_side }}</span>{% endif %}</td>
+      <td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.new.upgrade_side %} <span class="tag {{ p.new.upgrade_side }}">{{ p.new.upgrade_side }}</span>{% endif %}{% if p.same_calc_time %}<br><span class="tag sametime" title="The new plan has the same calculation time as the reference: probably a copy, not a recalculation.">same time as reference</span>{% endif %}</td>
       <td>{{ dr.points|default:"—" }}</td>
       <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }} / {{ dr.max_signed_diff_cgy|cgy }}{% if dr|worst_at %}<br><span class="small notmet">at ({{ dr|worst_at }}) mm</span>{% endif %}{% else %}—{% endif %}</td>
       <td class="nowrap">{% if dr.points %}{{ dr.mean_pct|pct:3 }}{% else %}—{% endif %}</td>
