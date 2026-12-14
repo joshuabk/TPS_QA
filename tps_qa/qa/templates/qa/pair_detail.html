@@ -67,6 +67,13 @@
 
 {# ------------------------------------------------------------------ #}
 <h2>Dose grid comparison</h2>
+<form class="noprint" method="post" action="{% url 'qa:pair_threshold' pair.pk %}" data-busy="Comparing this pair again…" style="margin:6px 0 10px">{% csrf_token %}
+  <label><b>Dose threshold for this pair</b> <input type="text" name="threshold" size="5" value="{{ pair.dose_threshold_percent|default_if_none:"" }}" placeholder="{{ dr.export_threshold_percent|default_if_none:"" }}"> % of maximum dose</label>
+  <button type="submit">Apply</button>
+  {% if pair.dose_threshold_percent is not None %}<button class="light" type="submit" name="action" value="clear">Back to the export's threshold</button>{% endif %}
+  <span class="muted small">Points below this dose are left out of this pair's comparison. Other pairs are not affected. The export itself used {{ dr.export_threshold_percent|default_if_none:"its own" }} %, and the app cannot go below that.</span>
+</form>
+{% if pair.dose_threshold_percent is not None %}<div class="warn">This pair is compared with its own dose threshold of <b>{{ pair.dose_threshold_percent }} %</b> of the maximum dose (reference {{ dr.old_threshold_cgy|acgy }}, new {{ dr.new_threshold_cgy|acgy }}){% if dr.export_threshold_percent is not None %}, instead of the export's {{ dr.export_threshold_percent }} %{% endif %}. Each field uses the same percent of its own maximum.</div>{% endif %}
 {% if not pair.comparable %}
   <div class="warn">Dose grids not compared: <ul class="reasons">{% for r in pair.not_comparable_reasons %}<li>{{ r|refword }}</li>{% endfor %}</ul>
   Grids can only be compared point by point on the same image, structure set, spacing and body structure.</div>

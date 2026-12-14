@@ -818,6 +818,40 @@ def pair_review(request, pk):
 
 
 @require_POST
+def pair_threshold(request, pk):
+    """Set (or clear) the dose threshold of one pair and compare that pair again. Other pairs are not touched."""
+    pair = get_object_or_404(Pair, pk=pk)
+    raw = (request.POST.get("threshold") or "").strip().replace(",", ".").rstrip("%").strip()
+    if request.POST.get("action") == "clear" or raw == "":
+        value = None
+    else:
+        try:
+            value = float(raw)
+        except ValueError:
+            messages.info(request, f"'{raw}' is not a number. The threshold was not changed.")
+            return redirect("qa:pair", pk=pk)
+        if not 0 <= value < 100:
+            messages.info(request, "The threshold must be at least 0 and below 100 percent of the maximum dose.")
+            return redirect("qa:pair", pk=pk)
+    before = pair.dose_threshold_percent
+    pair.dose_threshold_percent = value
+    pair.save(update_fields=["dose_threshold_percent"])
+    compare.run_pair(pair)
+    audit.log("pair_threshold", f"Dose threshold of {pair} changed from "
+                                f"{'the export threshold' if before is None else f'{before:g} %'} to "
+                                f"{'the export threshold' if value is None else f'{value:g} %'} -> {pair.get_status_display()}",
+              {"before": before, "after": value}, pair)
+    exp = (pair.dose_result or {}).get("export_threshold_percent")
+    if value is not None and exp is not None and value <= exp:
+        messages.info(request, f"The export files only hold doses above {exp:g} % of the maximum, so a threshold of "
+                               f"{value:g} % changes nothing. The app can raise the threshold but not lower it.")
+    else:
+        messages.success(request, "Compared again with " + ("the export's own threshold." if value is None
+                                                            else f"a dose threshold of {value:g} % of the maximum dose."))
+    return redirect("qa:pair", pk=pk)
+
+
+@require_POST
 def pair_recompare(request, pk):
     pair = get_object_or_404(Pair, pk=pk)
     compare.run_pair(pair)

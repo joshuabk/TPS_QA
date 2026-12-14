@@ -311,6 +311,9 @@ class Pair(models.Model):
     created = models.DateTimeField(auto_now_add=True)
     hidden = models.BooleanField(default=False, help_text="Hidden pairs are left out of the overview and report.")
     note = models.TextField(blank=True)
+    dose_threshold_percent = models.FloatField(
+        null=True, blank=True, help_text="Dose threshold for this pair only, in percent of the maximum dose. "
+                                         "Blank = the threshold the export script used.")
 
     compared_at = models.DateTimeField(null=True, blank=True)
     settings_used = models.JSONField(default=dict, blank=True)

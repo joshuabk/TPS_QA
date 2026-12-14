@@ -696,3 +696,46 @@ class SameCalcTimeWarningTest(TestCase):
                 r = self.client.get(reverse(name))
                 self.assertContains(r, "same time as reference")
                 self.assertContains(r, "Warning: 1 of")
+
+
+class PairThresholdTest(TestCase):
+    def test_dose_threshold_for_one_pair(self):
+        import tempfile
+        from django.core.management import call_command
+        from django.urls import reverse
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            self.client.post(reverse("qa:import"), {"folder": d})
+            p = Pair.objects.get(new__group="TPS_Syn3")
+            other = Pair.objects.get(new__group="TPS_Syn1")
+            before, other_before = p.dose_result["points"], other.dose_result["points"]
+            url = reverse("qa:pair_threshold", args=[p.pk])
+            self.client.post(url, {"threshold": "50"})
+            p = Pair.objects.get(pk=p.pk)
+            dr = p.dose_result
+            self.assertEqual(p.dose_threshold_percent, 50.0)
+            self.assertLess(dr["points"], before)
+            self.assertAlmostEqual(dr["old_threshold_cgy"], 0.5 * dr["old_max_cgy"], places=3)
+            self.assertEqual(p.settings_used["pair_dose_threshold_percent"], 50.0)
+            self.assertEqual(Pair.objects.get(pk=other.pk).dose_result["points"], other_before)      # others untouched
+            self.assertIsNone(Pair.objects.get(pk=other.pk).dose_threshold_percent)
+            # every remaining point really is at or above the threshold in at least one plan
+            import pandas as pd
+            o = pd.read_csv(p.old.dose_export.csv_path, encoding="utf-8-sig")
+            n = pd.read_csv(p.new.dose_export.csv_path, encoding="utf-8-sig")
+            m = o.merge(n, on=["x_mm", "y_mm", "z_mm"], how="outer", suffixes=("_o", "_n"))
+            keep = (m["Dose_cGy_o"] >= dr["old_threshold_cgy"]) | (m["Dose_cGy_n"] >= dr["new_threshold_cgy"])
+            self.assertEqual(int(keep.sum()), dr["points"])
+            self.assertTrue(all(pt["agrees_with_main"] for pt in p.trace["points"] if "agrees_with_main" in pt))
+            self.assertContains(self.client.get(reverse("qa:overview")), "threshold 50.0 %")
+            # it survives "Compare all again", cannot go below the export's threshold, and can be cleared
+            self.client.post(reverse("qa:recompare_all"))
+            self.assertEqual(Pair.objects.get(pk=p.pk).dose_result["points"], dr["points"])
+            self.client.post(url, {"threshold": "0.1"})
+            self.assertEqual(Pair.objects.get(pk=p.pk).dose_result["points"], before)
+            self.client.post(url, {"threshold": "abc"})
+            self.assertEqual(Pair.objects.get(pk=p.pk).dose_threshold_percent, 0.1)
+            self.client.post(url, {"action": "clear", "threshold": "30"})
+            p = Pair.objects.get(pk=p.pk)
+            self.assertIsNone(p.dose_threshold_percent)
+            self.assertEqual(p.dose_result["points"], before)

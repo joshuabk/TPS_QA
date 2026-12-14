@@ -453,25 +453,43 @@ def passes(summary, settings):
     return summary["percent_within"] >= settings["pass_fraction_percent"] - 1e-9
 
 
-def compare_dose(old_export, new_export, settings):
+def raise_threshold(df, column, export_threshold, max_dose, percent):
+    """Applies a dose threshold chosen in the app (percent of that column's maximum dose) on top of the export's:
+    values below it are blanked, exactly as if the script had left them out. Returns the threshold in cGy.
+    The app can only raise the threshold: doses below the export's threshold are not in the file."""
+    thr = export_threshold or 0.0
+    if percent is None or not max_dose or column not in df:
+        return export_threshold
+    wanted = percent * max_dose / 100.0
+    if wanted <= thr:
+        return export_threshold
+    df.loc[df[column] < wanted, column] = np.nan
+    return wanted
+
+
+def compare_dose(old_export, new_export, settings, threshold_percent=None):
     old_df = read_grid(old_export.csv_path)
     new_df = read_grid(new_export.csv_path)
-    result, m = compare_columns(old_df, new_df, "Dose_cGy", "Dose_cGy", old_export.threshold_cgy,
-                                new_export.threshold_cgy, old_export.max_dose_cgy, settings, old_export.spacing_mm)
+    old_thr = raise_threshold(old_df, "Dose_cGy", old_export.threshold_cgy, old_export.max_dose_cgy, threshold_percent)
+    new_thr = raise_threshold(new_df, "Dose_cGy", new_export.threshold_cgy, new_export.max_dose_cgy, threshold_percent)
+    result, m = compare_columns(old_df, new_df, "Dose_cGy", "Dose_cGy", old_thr,
+                                new_thr, old_export.max_dose_cgy, settings, old_export.spacing_mm)
     from . import trace as trace_mod
     result["_trace"] = trace_mod.build_trace(old_export, new_export, m, settings)
-    result["old_threshold_cgy"] = old_export.threshold_cgy
-    result["new_threshold_cgy"] = new_export.threshold_cgy
+    result["old_threshold_cgy"] = old_thr
+    result["new_threshold_cgy"] = new_thr
+    result["threshold_percent_override"] = threshold_percent
+    result["export_threshold_percent"] = (old_export.specific_json.get("grid") or {}).get("doseThreshold_percentOfMax")
     result["old_max_cgy"] = old_export.max_dose_cgy
     result["new_max_cgy"] = new_export.max_dose_cgy
     result["max_dose_change_pct"] = _f(100.0 * (new_export.max_dose_cgy - old_export.max_dose_cgy)
                                        / old_export.max_dose_cgy) if old_export.max_dose_cgy else None
     result["passes"] = passes(result, settings)
-    result["fields"] = compare_fields(old_export, new_export, old_df, new_df, settings)
+    result["fields"] = compare_fields(old_export, new_export, old_df, new_df, settings, threshold_percent)
     return result
 
 
-def compare_fields(old_export, new_export, old_df, new_df, settings):
+def compare_fields(old_export, new_export, old_df, new_df, settings, threshold_percent=None):
     og = old_export.specific_json.get("grid", {})
     ng = new_export.specific_json.get("grid", {})
     ocols = {c.get("field"): c for c in og.get("fieldColumns") or []}
@@ -496,8 +514,10 @@ def compare_fields(old_export, new_export, old_df, new_df, settings):
         if oc is None or nc is None:
             row["note"] = "only in the " + ("new" if oc is None else "reference") + " export"
         elif not bad:
-            summ, _ = compare_columns(old_df, new_df, oc["column"], nc["column"], oc.get("doseThreshold_cGy"),
-                                      nc.get("doseThreshold_cGy"), oc.get("maxPointDose_cGy"), settings,
+            o_thr = raise_threshold(old_df, oc["column"], oc.get("doseThreshold_cGy"), oc.get("maxPointDose_cGy"), threshold_percent)
+            n_thr = raise_threshold(new_df, nc["column"], nc.get("doseThreshold_cGy"), nc.get("maxPointDose_cGy"), threshold_percent)
+            summ, _ = compare_columns(old_df, new_df, oc["column"], nc["column"], o_thr,
+                                      n_thr, oc.get("maxPointDose_cGy"), settings,
                                       old_export.spacing_mm, detail=False)
             row.update(summ)
             row["passes"] = passes(summ, settings)
@@ -716,6 +736,8 @@ def run_pair(pair, settings_obj=None):
     settings_obj = settings_obj or QASettings.get()
     settings = settings_obj.as_dict()
     o, n = pair.old, pair.new
+    if pair.dose_threshold_percent is not None:
+        settings = {**settings, "pair_dose_threshold_percent": pair.dose_threshold_percent}
     pair.settings_used = settings
     pair.error = ""
     reasons = []
@@ -748,7 +770,7 @@ def run_pair(pair, settings_obj=None):
         else:
             pair.comparable = True
             try:
-                dr = compare_dose(od, nd, settings)
+                dr = compare_dose(od, nd, settings, pair.dose_threshold_percent)
                 pair.trace = dr.pop("_trace", {})
                 for which in ("old", "new"):
                     rec = pair.trace.get("files", {}).get(which, {})

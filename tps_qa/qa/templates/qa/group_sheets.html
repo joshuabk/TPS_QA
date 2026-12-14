@@ -48,7 +48,7 @@
   <thead><tr><th class="l">Plan (reference → new)</th><th class="l">Reference calculated</th><th class="l">New calculated</th><th>Dose points</th><th>Largest difference</th><th>Points outside {{ settings.dose_tolerance_percent }} %</th><th>Fields within tolerance</th><th class="l">Result</th></tr></thead>
   <tbody>{% for p in g.pairs %}{% with dr=p.dose_result %}
     <tr class="{% if p.dose_status_shown == 'fail' %}bad{% elif p.dose_status_shown != 'pass' %}diff{% endif %}">
-      <td class="l">{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}</td>
+      <td class="l">{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}{% if p.dose_threshold_percent is not None %} <span class="tag sametime" title="This pair is compared with its own dose threshold.">threshold {{ p.dose_threshold_percent }} %</span>{% endif %}</td>
       <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}</td><td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.same_calc_time %}<br><span class="tag sametime" title="The new plan has the same calculation time as the reference: probably a copy, not a recalculation.">same time as reference</span>{% endif %}</td>
       <td>{{ dr.points|default:"—" }}</td>
       <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }} / {{ dr.max_signed_diff_cgy|cgy }}{% if dr|worst_at %}<br><span class="small notmet">at ({{ dr|worst_at }}) mm</span>{% endif %}{% else %}—{% endif %}</td>
