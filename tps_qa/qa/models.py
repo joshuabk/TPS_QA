@@ -336,6 +336,7 @@ class Pair(models.Model):
     input_differences = models.JSONField(default=list, blank=True)
     dose_result = models.JSONField(default=dict, blank=True)
     ct_result = models.JSONField(default=dict, blank=True)
+    control_point_result = models.JSONField(default=dict, blank=True)
     constraint_summary = models.JSONField(default=dict, blank=True)
     trace = models.JSONField(default=dict, blank=True)   # files and fingerprints used, app version, hand-check points
     error = models.TextField(blank=True)

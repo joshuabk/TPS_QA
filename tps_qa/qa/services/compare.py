@@ -526,6 +526,108 @@ def compare_fields(old_export, new_export, old_df, new_df, settings, threshold_p
 
 
 # ---------------------------------------------------------------------------
+#  Control points (IMRT / VMAT delivery): script v3.6 and later write them into the dose grid .json
+# ---------------------------------------------------------------------------
+CP_FIXED = ["index", "metersetWeight", "gantry_deg", "collimator_deg", "couch_deg", "X1_mm", "X2_mm", "Y1_mm", "Y2_mm"]
+CP_KIND = {"metersetWeight": "meterset", "gantry_deg": "gantry", "collimator_deg": "collimator", "couch_deg": "couch",
+           "X1_mm": "jaws", "X2_mm": "jaws", "Y1_mm": "jaws", "Y2_mm": "jaws"}
+CP_TOLERANCE = 1e-6       # the values are written rounded; anything beyond floating-point noise is a change
+
+
+def cp_column_name(i, leaves):
+    """Name of column i of a control-point row: the nine fixed values, then MLC bank B (X1 side), then bank A."""
+    if i < len(CP_FIXED):
+        return CP_FIXED[i]
+    k = i - len(CP_FIXED)
+    if leaves and k < leaves:
+        return f"MLC bank B (X1 side) leaf {k + 1} (mm)"
+    if leaves and k < 2 * leaves:
+        return f"MLC bank A (X2 side) leaf {k - leaves + 1} (mm)"
+    return f"column {i + 1}"
+
+
+def load_control_points(export):
+    """{field: record with its rows} read from the export's .json on disk, or None when the file has none.
+    The rows stay on disk; they are not copied into the database."""
+    import json
+    with open(export.json_path, "r", encoding="utf-8-sig") as f:
+        j = json.load(f)
+    cps = j.get("controlPoints")
+    if not isinstance(cps, list) or not cps:
+        return None
+    return {"fields": {c.get("field"): c for c in cps if isinstance(c, dict)},
+            "delivery_fingerprint": j.get("deliveryFingerprint")}
+
+
+def compare_control_point_field(field, oc, nc):
+    row = {"field": field, "old_count": oc and len(oc.get("rows") or []), "new_count": nc and len(nc.get("rows") or []),
+           "old_fingerprint": oc and oc.get("fingerprint"), "new_fingerprint": nc and nc.get("fingerprint"),
+           "mlc": (nc or oc).get("mlc"), "technique": (nc or oc).get("mlcPlanType")}
+    if oc is None or nc is None:
+        row.update(same=False, note="only in the " + ("new" if oc is None else "reference") + " export")
+        return row
+    notes = []
+    for key, label in (("mlc", "MLC model"), ("mlcPlanType", "MLC technique"), ("leavesPerBank", "leaves per bank")):
+        if oc.get(key) != nc.get(key):
+            notes.append(f"{label} {oc.get(key)} → {nc.get(key)}")
+    a_rows, b_rows = oc.get("rows") or [], nc.get("rows") or []
+    if len(a_rows) != len(b_rows):
+        notes.append(f"{len(a_rows)} control points in reference, {len(b_rows)} in new")
+    leaves = nc.get("leavesPerBank") or oc.get("leavesPerBank") or 0
+    values = points = 0
+    first = None
+    largest = None
+    kinds = {}
+    for a, b in zip(a_rows, b_rows):
+        if len(a) != len(b):
+            notes.append("rows of different length")
+            break
+        if a == b:
+            continue
+        da = np.abs(np.asarray(b, float) - np.asarray(a, float))
+        idx = np.nonzero(da > CP_TOLERANCE)[0]
+        if not len(idx):
+            continue
+        points += 1
+        values += int(len(idx))
+        cp_index = a[0]
+        if first is None:
+            first = cp_index
+        for i in idx:
+            name = cp_column_name(int(i), leaves)
+            kind = CP_KIND.get(name, "index" if i == 0 else "leaves")
+            kinds[kind] = max(kinds.get(kind, 0.0), float(da[i]))
+            if largest is None or da[i] > largest["abs"]:
+                largest = {"abs": float(da[i]), "control_point": cp_index, "what": name,
+                           "old": a[int(i)], "new": b[int(i)], "diff": _f(b[int(i)] - a[int(i)], 6)}
+    row.update(values_differ=values, points_differ=points, first_control_point=first, largest=largest,
+               largest_by_kind={k: _f(v, 6) for k, v in kinds.items()}, note="; ".join(notes),
+               same=not notes and values == 0)
+    return row
+
+
+def compare_control_points(old_export, new_export):
+    """Every control point of every field, reference against new: meterset weight, gantry, collimator, couch,
+    jaws and every MLC leaf. Returns {"available": False, ...} when the exports carry no control points."""
+    a, b = load_control_points(old_export), load_control_points(new_export)
+    if a is None and b is None:
+        return {"available": False, "note": "The exports contain no control points (export script older than 3.6)."}
+    if a is None or b is None:
+        return {"available": False, "note": "Control points are only in the "
+                                            + ("new" if a is None else "reference") + " export, so they cannot be compared."}
+    fields = list(a["fields"]) + [f for f in b["fields"] if f not in a["fields"]]
+    rows = [compare_control_point_field(f, a["fields"].get(f), b["fields"].get(f)) for f in fields]
+    differ = [r for r in rows if not r["same"]]
+    # the script writes its own fingerprint per field; it must tell the same story as this value-by-value comparison
+    agree = all((r["old_fingerprint"] == r["new_fingerprint"]) == r["same"] for r in rows
+                if r.get("old_fingerprint") and r.get("new_fingerprint"))
+    return {"available": True, "fields": rows, "fields_same": len(rows) - len(differ), "fields_differ": len(differ),
+            "identical": not differ, "control_points": sum(r.get("new_count") or 0 for r in rows),
+            "old_delivery_fingerprint": a["delivery_fingerprint"], "new_delivery_fingerprint": b["delivery_fingerprint"],
+            "fingerprints_agree": agree}
+
+
+# ---------------------------------------------------------------------------
 #  CT number grids
 # ---------------------------------------------------------------------------
 def compare_ct(old_export, new_export):
@@ -805,6 +907,22 @@ def run_pair(pair, settings_obj=None):
         pair.not_comparable_reasons = ["only one of the two has a dose grid"]
     else:
         pair.not_comparable_reasons = ["neither has a dose grid"]
+
+    # control points: compared whenever both plans have a dose export, even if the grids themselves cannot be
+    pair.control_point_result = {}
+    if od and nd:
+        try:
+            cp = compare_control_points(od, nd)
+        except Exception as e:  # noqa: BLE001 - reported with the pair, the dose result stands
+            cp = {"available": False, "note": f"The control points could not be read: {e}"}
+            review.append(cp["note"])
+        pair.control_point_result = cp
+        if cp.get("available") and not cp["identical"]:
+            bad = [r["field"] for r in cp["fields"] if not r["same"]]
+            fail.append("Control points not unchanged: " + ", ".join(str(b) for b in bad[:6])
+                        + ("…" if len(bad) > 6 else "") + ".")
+        if cp.get("available") and not cp.get("fingerprints_agree"):
+            review.append("The script's control-point fingerprints do not agree with the value-by-value comparison.")
 
     oct_, nct = o.ct_export, n.ct_export
     pair.ct_result = {}

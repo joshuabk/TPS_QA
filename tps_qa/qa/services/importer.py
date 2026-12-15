@@ -22,7 +22,7 @@ COMMON_KEYS = [
     "schema", "exportType", "exported", "exportedBy", "script", "eclipseVersion", "esapiVersion", "patient",
     "group", "plan", "planType", "planUid", "calculated", "calculatedSource", "calcOrder", "calcOrderOf",
     "calcOrderMeaning", "counterpart", "approvalStatus", "site", "rxDose_cGy", "fractions", "structureSet",
-    "image", "calculation", "assignedHU", "totalMU", "fields", "calculationLogs",
+    "image", "calculation", "assignedHU", "totalMU", "fields", "calculationLogs", "deliveryFingerprint",
 ]
 CONSTRAINT_COLUMNS = (
     "ReportId,Generated,PatientName,PatientId,Group,Plan,PlanType,ApprovalStatus,Site,ConstraintSet,"

@@ -739,3 +739,57 @@ class PairThresholdTest(TestCase):
             p = Pair.objects.get(pk=p.pk)
             self.assertIsNone(p.dose_threshold_percent)
             self.assertEqual(p.dose_result["points"], before)
+
+
+class ControlPointTest(TestCase):
+    def test_control_points_compared_value_by_value(self):
+        import json
+        import tempfile
+        from django.core.management import call_command
+        from django.urls import reverse
+        from .services import compare
+        with tempfile.TemporaryDirectory() as d:
+            call_command("make_synthetic", d, verbosity=0)
+            self.client.post(reverse("qa:import"), {"folder": d})
+            p = Pair.objects.get(new__group="TPS_Syn3")
+            cp = p.control_point_result
+            self.assertTrue(cp["available"] and cp["identical"] and cp["fingerprints_agree"])
+            self.assertEqual(cp["control_points"], sum(r["new_count"] for r in cp["fields"]))
+            self.assertEqual(p.dose_status, "pass")
+            self.assertNotIn("controlPoints", json.dumps(p.new.dose_export.specific_json))     # rows stay on disk
+            # move one MLC leaf by 0.5 mm in one control point of the new plan, and change one meterset weight
+            path = p.new.dose_export.json_path
+            j = json.load(open(path, encoding="utf-8-sig"))
+            f0 = j["controlPoints"][0]
+            f0["rows"][3][9 + 60 + 4] += 0.5          # bank A, leaf 5, control point 3
+            f0["rows"][5][1] += 0.01
+            f0["fingerprint"] = "changed-10"
+            json.dump(j, open(path, "w", encoding="utf-8"))
+            compare.run_pair(p)
+            p = Pair.objects.get(pk=p.pk)
+            cp = p.control_point_result
+            self.assertFalse(cp["identical"])
+            self.assertEqual(cp["fields_differ"], 1)
+            r = cp["fields"][0]
+            self.assertEqual((r["points_differ"], r["values_differ"], r["first_control_point"]), (2, 2, 3))
+            self.assertEqual(r["largest"]["what"], "MLC bank A (X2 side) leaf 5 (mm)")
+            self.assertEqual(r["largest"]["control_point"], 3)
+            self.assertAlmostEqual(r["largest"]["diff"], 0.5)
+            self.assertAlmostEqual(r["largest_by_kind"]["meterset"], 0.01)
+            self.assertTrue(cp["fingerprints_agree"])
+            self.assertEqual(p.dose_status, "fail")
+            self.assertTrue(any(x.startswith("Control points not unchanged") for x in p.dose_reasons))
+            self.assertContains(self.client.get(reverse("qa:pair", args=[p.pk])), "MLC bank A (X2 side) leaf 5")
+            sheets = {s["g"]["group"]: s for s in self.client.get(reverse("qa:group_sheets")).context["sheets"]}
+            res = {t["name"]: t["result"] for t in sheets["TPS_Syn3"]["tests"]}
+            self.assertEqual(res["Control points unchanged"], "fail")
+            res = {t["name"]: t["result"] for t in sheets["TPS_Syn1"]["tests"]}
+            self.assertEqual(res["Control points unchanged"], "pass")
+            # a field with a different number of control points, and exports without control points
+            del j["controlPoints"][1]["rows"][-1]
+            json.dump(j, open(path, "w", encoding="utf-8"))
+            cp = compare.compare_control_points(p.old.dose_export, p.new.dose_export)
+            self.assertIn("control points in reference", cp["fields"][1]["note"])
+            del j["controlPoints"]
+            json.dump(j, open(path, "w", encoding="utf-8"))
+            self.assertFalse(compare.compare_control_points(p.old.dose_export, p.new.dose_export)["available"])

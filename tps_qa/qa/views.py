@@ -510,6 +510,20 @@ def _group_sheet(g, s):
         "na" if not pairs else ("review" if other_bad else ("reviewed" if other_ok else "pass")),
         ("Differences in: " + "; ".join((other_bad + other_ok)[:5]) if other_bad or other_ok
          else f"Identical in all {len(pairs)} pair(s)") + ".")
+    cps = [p for p in pairs if (p.control_point_result or {}).get("available")]
+    if cps:
+        bad_cp = [f"{p.new.plan} ({p.control_point_result['fields_differ']} field(s))" for p in cps
+                  if not p.control_point_result["identical"]]
+        n_cp = sum(p.control_point_result.get("control_points") or 0 for p in cps)
+        n_f = sum(len(p.control_point_result["fields"]) for p in cps)
+        add("Control points unchanged", "Meterset weight, gantry, collimator, couch, jaws and every MLC leaf of every control point identical",
+            "fail" if bad_cp else "pass",
+            ("Differences in: " + ", ".join(bad_cp[:6]) if bad_cp
+             else f"{n_cp:,} control points of {n_f} field(s) in {len(cps)} plan(s) identical")
+            + ("" if len(cps) == len(pairs) else f"; {len(pairs) - len(cps)} plan(s) have no control points in the export") + ".")
+    else:
+        add("Control points unchanged", "Meterset weight, gantry, collimator, couch, jaws and every MLC leaf of every control point identical",
+            "na", "No control points in the exports of this group (export script older than 3.6, or not compared again since).")
     # 6. constraints (DVH values)
     cs = [p for p in pairs if p.constraint_summary]
     if cs:

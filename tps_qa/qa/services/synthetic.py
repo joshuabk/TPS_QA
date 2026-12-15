@@ -217,6 +217,27 @@ def constraint_csv(p, values, stamp_generated, info):
     return "\r\n".join(lines) + "\r\n", len(values), met, not_met
 
 
+def control_points(p, fields_mu):
+    """Synthetic control points in the layout of export script v3.6: nine fixed values, then two MLC banks."""
+    import hashlib
+    leaves = 60
+    out = []
+    for n, ((fid, _energy, *_rest), mu) in enumerate(zip(p.fields, fields_mu)):
+        count = 10 if p.site in ("Prostate", "Head & Neck") else 2
+        rows = []
+        for i in range(count):
+            w = round(i / (count - 1), 4)
+            gap = 20.0 + 5.0 * ((i + n) % 4)
+            bank_b = [round(-gap - 0.5 * (k % 7), 2) for k in range(leaves)]
+            bank_a = [round(gap + 0.5 * (k % 5), 2) for k in range(leaves)]
+            rows.append([i, w, (n * 90) % 360, 0, 0, -50, 50, -50, 50] + bank_b + bank_a)
+        fp = hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:8] + f"-{count}"
+        out.append({"plan": p.plan, "field": fid, "mu": jnum(mu), "mlc": "Millennium_120",
+                    "mlcPlanType": "DoseDynamic" if count > 2 else "Static", "leavesPerBank": leaves,
+                    "controlPointCount": count, "fingerprint": fp, "rows": rows})
+    return out
+
+
 def export_plan(folder, p, exported, eclipse_version, spacing=10.0, ct_spacing=20.0, threshold_pct=0.5):
     stamp = datetime.strptime(exported, "%Y-%m-%dT%H:%M:%S").strftime("%Y%m%d-%H%M")
     base = f"SYNTHETIC^PHANTOM_SYN-0001_{p.group}_{p.plan}".replace("^", "_").replace(" ", "_")
@@ -247,8 +268,11 @@ def export_plan(folder, p, exported, eclipse_version, spacing=10.0, ct_spacing=2
     name = f"{base}_DoseGrid_{num(spacing)}mm_{stamp}"
     text, grid = dose_grid(p, spacing, threshold_pct, with_fields=not patient_plan)
     write(folder, name + ".csv", text)
-    j = dict(info, exportType="dose_grid", files={"csv": name + ".csv"}, grid=grid)
-    write(folder, name + ".json", json.dumps(j, indent=2, ensure_ascii=False) + "\n")
+    cps = control_points(p, fields_mu)
+    j = dict(info, exportType="dose_grid", files={"csv": name + ".csv"}, grid=grid, controlPoints=cps,
+             controlPointColumns="index, metersetWeight, gantry_deg, collimator_deg, couch_deg, X1_mm, X2_mm, Y1_mm, Y2_mm, "
+                                 "then leavesPerBank positions (mm) of MLC bank 0, then of bank 1")
+    write(folder, name + ".json", json.dumps(j, ensure_ascii=False) + "\n")
 
 
 def generate(folder, spacing=10.0):

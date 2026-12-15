@@ -82,7 +82,6 @@
   <div class="card"><div class="k">Largest difference</div><div class="v">{{ dr.max_signed_pct|pct }}</div><div class="s">{% if dr.planes_through %}at <b{% if dr.points_outside %} class="notmet"{% endif %}>({{ dr.planes_through.x }}, {{ dr.planes_through.y }}, {{ dr.planes_through.z }}) mm</b>; {% endif %}{{ dr.max_signed_diff_cgy|cgy }} at that point; largest in cGy anywhere {{ dr.largest_cgy_signed|cgy }}</div></div>
   <div class="card"><div class="k">Mean difference</div><div class="v">{{ dr.mean_pct|pct:3 }}</div><div class="s">{{ dr.mean_diff_cgy|cgy:3 }}; mean absolute {{ dr.mean_abs_pct|apct:3 }} / {{ dr.mean_abs_diff_cgy|acgy:3 }}</div></div>
   <div class="card"><div class="k">Within {{ s.dose_tolerance_percent }} %</div><div class="v">{{ dr.percent_within|apct }}</div><div class="s">{{ dr.points_outside }} of {{ dr.points }} points outside</div></div>
-  <div class="card"><div class="k">Identical points</div><div class="v">{{ dr.points_identical }}</div><div class="s">of {{ dr.points_both }} in both files (equal to 0.01 cGy)</div></div>
   <div class="card"><div class="k">Maximum dose</div><div class="v">{{ dr.max_dose_change_pct|pct:3 }}</div><div class="s">{{ dr.old_max_cgy|acgy }} → {{ dr.new_max_cgy|acgy }}</div></div>
 </div>
 <p class="muted small">Points in reference file only: {{ dr.points_old_only }} (new below its threshold {{ dr.new_threshold_cgy|acgy }});
@@ -175,6 +174,27 @@
 {% else %}<p class="muted">No dose points to compare.</p>{% endif %}
 
 {# ------------------------------------------------------------------ #}
+<h2>Control points <span class="note">IMRT and VMAT delivery: meterset weight, gantry, collimator, couch, jaws and every MLC leaf</span></h2>
+{% with cp=pair.control_point_result %}{% if cp.available %}
+<p><span class="badge {% if cp.identical %}pass{% else %}fail{% endif %}">{% if cp.identical %}Pass{% else %}Fail{% endif %}</span>
+  {% if cp.identical %}All {{ cp.control_points }} control points of {{ cp.fields|length }} field(s) are identical in the reference and the new plan.{% else %}{{ cp.fields_differ }} of {{ cp.fields|length }} field(s) have control points that differ.{% endif %}
+  <span class="muted small">Script's fingerprint of the whole delivery: reference {{ cp.old_delivery_fingerprint|default:"—" }}, new {{ cp.new_delivery_fingerprint|default:"—" }}.</span></p>
+{% if not cp.fingerprints_agree %}<div class="warn">The script's own fingerprints do not agree with this value-by-value comparison. Trust the values below and report this.</div>{% endif %}
+<table>
+  <thead><tr><th class="l">Field</th><th class="l">MLC</th><th class="l">Technique</th><th>Control points (reference)</th><th>Control points (new)</th><th>Control points that differ</th><th>Values that differ</th><th class="l">Largest change</th><th class="l">Script fingerprint (reference / new)</th><th class="l">Result</th></tr></thead>
+  <tbody>{% for r in cp.fields %}
+    <tr class="{% if not r.same %}bad{% endif %}"><td class="l">{{ r.field }}</td><td class="l">{{ r.mlc|default:"—" }}</td><td class="l">{{ r.technique|default:"—" }}</td>
+      <td>{{ r.old_count|default_if_none:"—" }}</td><td>{{ r.new_count|default_if_none:"—" }}</td>
+      <td>{{ r.points_differ|default_if_none:"—" }}{% if r.first_control_point is not None %}<br><span class="small muted">first: index {{ r.first_control_point }}</span>{% endif %}</td>
+      <td>{{ r.values_differ|default_if_none:"—" }}</td>
+      <td class="l small">{% if r.largest %}{{ r.largest.what }}, control point {{ r.largest.control_point }}: {{ r.largest.old }} → {{ r.largest.new }}{% elif r.note %}{{ r.note|refword }}{% else %}—{% endif %}{% if r.largest and r.note %}<br>{{ r.note|refword }}{% endif %}</td>
+      <td class="l mono small">{{ r.old_fingerprint|default:"—" }} / {{ r.new_fingerprint|default:"—" }}</td>
+      <td class="l"><span class="badge {% if r.same %}pass{% else %}fail{% endif %}" style="min-width:70px">{% if r.same %}Pass{% else %}Fail{% endif %}</span></td></tr>
+  {% endfor %}</tbody>
+</table>
+<p class="muted small">Every value of every control point is compared directly from the two export files. Positions are in mm and angles in degrees, as Eclipse holds them. To check by hand, open the field in Eclipse's MLC or field properties and compare the values of the control point named under “Largest change”, or any other, with the row of that index in the .json file.</p>
+{% else %}<p class="muted">{{ cp.note|default:"Not compared. Press “Compare again with current settings” above to run this check." }}</p>{% endif %}{% endwith %}
+
 <h2>Constraint sets</h2>
 {% if pair.constraint_summary %}<p>Constraints are compared in their own section:
   <a href="{% url 'qa:constraint_pair' pair.pk %}">constraint comparison for this pair</a>
