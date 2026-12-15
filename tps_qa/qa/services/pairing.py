@@ -44,9 +44,8 @@ def _age_key(pe):
     return (t is None, t, -(pe.calc_order or 0), pe.exported, pe.pk)
 
 
-def same_test_pairs():
-    """(old, new) within one course and one export run: the newest calculation of a test against the one before it."""
-    found = []
+def _test_runs():
+    """Plan exports sorted into lists that are the same test: same folder, patient, course, image and fields, one script run."""
     buckets = {}
     for pe in PlanExport.objects.exclude(exported=None).order_by("exported", "pk"):
         fp = fingerprint(pe)
@@ -59,12 +58,34 @@ def same_test_pairs():
                 break
         else:
             runs.append([pe])
-    for runs in buckets.values():
-        for run in runs:
-            if len(run) < 2:
-                continue
-            ordered = sorted(run, key=_age_key)
+    return [run for runs in buckets.values() for run in runs]
+
+
+def same_test_pairs():
+    """(old, new) within one course and one export run: the newest calculation of a test against the one before it.
+    Monte Carlo seed test plans (names ending in s1 / s2) are left out here: seed_pairs() handles them."""
+    found = []
+    for run in _test_runs():
+        ordered = sorted((pe for pe in run if not pe.seed_role), key=_age_key)
+        if len(ordered) >= 2:
             found.append((ordered[-2], ordered[-1]))
+    return found
+
+
+def seed_pairs():
+    """Monte Carlo seed tests. Within one test (same course, image and fields):
+      s1 against s2: two calculations from the same seed, which should be identical;
+      the newest ordinary calculation against s1: the same plan from another seed, to see the statistical noise."""
+    found = []
+    for run in _test_runs():
+        s1 = sorted((pe for pe in run if pe.seed_role == "s1"), key=_age_key)
+        s2 = sorted((pe for pe in run if pe.seed_role == "s2"), key=_age_key)
+        others = sorted((pe for pe in run if not pe.seed_role), key=_age_key)
+        if s1 and s2:
+            found.append((s1[-1], s2[-1]))
+        seed = s1[-1] if s1 else (s2[-1] if s2 else None)
+        if seed is not None and others:
+            found.append((others[-1], seed))
     return found
 
 
@@ -99,6 +120,15 @@ def prune_mismatched_script_pairs():
         if pair.old.folder != pair.new.folder:
             pair.delete()
             removed += 1
+    # ordinary automatic pairs made before seed test plans were recognised
+    wanted = {(a.pk, b.pk) for a, b in seed_pairs()}
+    for pair in Pair.objects.filter(how_paired__in=[Pair.HOW_SAME_TEST, Pair.HOW_SEED]).select_related("old", "new"):
+        if pair.seed_kind and (pair.old_id, pair.new_id) not in wanted:
+            pair.delete()
+            removed += 1
+        elif pair.seed_kind and pair.how_paired != Pair.HOW_SEED:
+            pair.how_paired = Pair.HOW_SEED
+            pair.save(update_fields=["how_paired"])
     for pair in Pair.objects.filter(how_paired=Pair.HOW_COUNTERPART).select_related("old", "new"):
         if fingerprint(pair.old) != fingerprint(pair.new) or fingerprint(pair.old) is None:
             pair.delete()
@@ -125,7 +155,8 @@ def create_automatic_pairs():
     """Create the automatic pairs that do not exist yet. Returns the new Pair objects."""
     prune_mismatched_script_pairs()
     created = []
-    for how, pairs in ((Pair.HOW_SAME_TEST, same_test_pairs()), (Pair.HOW_ACROSS, across_run_pairs())):
+    for how, pairs in ((Pair.HOW_SAME_TEST, same_test_pairs()), (Pair.HOW_SEED, seed_pairs()),
+                       (Pair.HOW_ACROSS, across_run_pairs())):
         for old, new in pairs:
             if old.pk == new.pk:
                 continue

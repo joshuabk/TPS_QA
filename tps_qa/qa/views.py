@@ -120,6 +120,11 @@ def _visible_pairs(show_hidden=False):
     return qs
 
 
+def _graded(pairs):
+    """Pairs that count toward the upgrade result: everything except different-seed Monte Carlo comparisons."""
+    return [p for p in pairs if p.seed_kind != "different_seed"]
+
+
 def _grouped(pairs):
     groups = OrderedDict()
     for p in sorted(pairs, key=lambda p: (p.new.group, STATUS_ORDER.get(p.status, 9), p.new.plan)):
@@ -296,6 +301,8 @@ def _field_rows(pair):
             result, label = "fail", "Fail"
         else:
             result, label = "not_comparable", "Not compared"
+        if pair.seed_kind == "different_seed" and result in ("pass", "fail"):
+            result, label = "info", "For information"
         rows.append({**r, "result": result, "label": label})
     return rows, f.get("skipped_reason", "")
 
@@ -510,6 +517,15 @@ def _group_sheet(g, s):
         "na" if not pairs else ("review" if other_bad else ("reviewed" if other_ok else "pass")),
         ("Differences in: " + "; ".join((other_bad + other_ok)[:5]) if other_bad or other_ok
          else f"Identical in all {len(pairs)} pair(s)") + ".")
+    seeds = [p for p in pairs if p.seed_kind == "same_seed"]
+    if seeds:
+        seed_done = [p for p in seeds if (p.dose_result or {}).get("points")]
+        seed_bad = [p for p in seed_done if p.dose_result.get("points_outside")]
+        add("Monte Carlo: same seed gives the same dose", f"Two calculations from the same seed agree at every point within {tol:g} %",
+            "fail" if seed_bad else ("pass" if seed_done else "na"),
+            (f"{len(seed_bad)} of {len(seed_done)} same-seed pair(s) have points outside tolerance: " + ", ".join(p.new.plan for p in seed_bad[:6])
+             if seed_bad else f"{len(seed_done)} same-seed pair(s), "
+             f"{sum(p.dose_result['points'] for p in seed_done):,} points, none outside tolerance") + ".")
     cps = [p for p in pairs if (p.control_point_result or {}).get("available")]
     if cps:
         bad_cp = [f"{p.new.plan} ({p.control_point_result['fields_differ']} field(s))" for p in cps
@@ -560,7 +576,7 @@ def _group_sheet(g, s):
 def group_sheets(request):
     """One printable report per machine group: the essential tests, each plan, and points to verify by hand."""
     s = QASettings.get()
-    groups = _group_results(list(_visible_pairs()), current_folder())
+    groups = _group_results(_graded(_visible_pairs()), current_folder())
     only = request.GET.get("group")
     sheets = [_group_sheet(g, s) for g in groups if not only or g["group"] == only]
     return render(request, "qa/group_sheets.html", {
@@ -586,7 +602,7 @@ def groups_report(request):
 def mppg_report(request):
     """One-page summary laid out after AAPM MPPG 5.b section 9 (routine QA: recalculate reference plans, 1 %/1 mm)."""
     s = QASettings.get()
-    pairs = [p for p in _visible_pairs() if p.old.dose_export and p.new.dose_export]
+    pairs = [p for p in _graded(_visible_pairs()) if p.old.dose_export and p.new.dose_export]
     pairs.sort(key=lambda p: (p.new.group, p.new.plan))
     n = {k: sum(1 for p in pairs if p.dose_status_shown == k) for k in (Pair.PASS, Pair.REVIEW, Pair.FAIL, Pair.NOT_COMPARABLE, "reviewed")}
     not_upgrade = [p for p in pairs if p.upgrade_check not in ("", "ok")]

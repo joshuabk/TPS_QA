@@ -291,7 +291,10 @@ class Pair(models.Model):
     HOW_COUNTERPART = "counterpart"
     HOW_ACROSS = "across_runs"
     HOW_MANUAL = "manual"
+    HOW_SEED = "seed"
+    INFO = "info"
     HOW_CHOICES = [
+        (HOW_SEED, "Monte Carlo seed comparison (plan names ending in s1 / s2)"),
         (HOW_SAME_TEST, "Same test in one course (same image and fields)"),
         (HOW_COUNTERPART, "Script's newest-two pairing (no longer used)"),
         (HOW_ACROSS, "Same plan in two export runs"),
@@ -303,7 +306,8 @@ class Pair(models.Model):
     NOT_COMPARABLE = "not_comparable"
     PENDING = "pending"
     STATUS_CHOICES = [(PASS, "Pass"), (REVIEW, "Review"), (FAIL, "Fail"),
-                      (NOT_COMPARABLE, "Not comparable"), (PENDING, "Not compared yet")]
+                      (NOT_COMPARABLE, "Not comparable"), (PENDING, "Not compared yet"),
+                      (INFO, "For information")]
 
     old = models.ForeignKey(PlanExport, on_delete=models.CASCADE, related_name="pairs_as_old")
     new = models.ForeignKey(PlanExport, on_delete=models.CASCADE, related_name="pairs_as_new")
@@ -612,6 +616,28 @@ def _pair_same_calc_time(self):
     return bool(a and b and a == b)
 
 
+_SEED_NAME = re.compile(r"\ds([12])$", re.I)
+
+
+def seed_role(plan_name):
+    """"s1" or "s2" for a Monte Carlo seed test plan (plan name ending in a digit and s1 or s2, such as "E9_18s1"), else ""."""
+    m = _SEED_NAME.search((plan_name or "").strip())
+    return "s" + m.group(1) if m else ""
+
+
+def _pair_seed_kind(self):
+    """"same_seed": both plans are seed test plans (s1 against s2, calculated from the same seed, so they should be
+    identical). "different_seed": one seed test plan against the ordinary calculation, which started from another
+    seed, so statistical noise is expected. "" for every ordinary pair."""
+    a, b = seed_role(self.old.plan), seed_role(self.new.plan)
+    if a and b:
+        return "same_seed"
+    return "different_seed" if a or b else ""
+
+
+PlanExport.seed_role = property(lambda self: seed_role(self.plan))
+Pair.seed_kind = property(_pair_seed_kind)
+Pair.seed_label = property(lambda self: {"same_seed": "same seed", "different_seed": "different seed"}.get(_pair_seed_kind(self), ""))
 Pair.same_calc_time = property(_pair_same_calc_time)
 Pair.accepted_review = property(_pair_accepted_review)
 Pair.needs_review = property(lambda self: _pair_dose_status_base(self) == Pair.REVIEW)

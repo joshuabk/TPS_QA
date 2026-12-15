@@ -15,6 +15,8 @@
   <input type="text" name="reviewed_by" size="6" maxlength="12" placeholder="Initials" required aria-label="Your initials">
   <button type="submit">Reviewed</button>
 </form>{% endif %}
+{% if pair.seed_kind == 'same_seed' %}<div class="card" style="margin:8px 0"><b>Monte Carlo same-seed comparison.</b> Both plans were calculated from the same seed, so the two dose grids should be identical. It is graded like any other pair.</div>
+{% elif pair.seed_kind == 'different_seed' %}<div class="card" style="margin:8px 0"><b>Monte Carlo different-seed comparison.</b> This is the same plan calculated from another seed. The differences below are the statistical noise of the calculation. They are shown for information and are not graded as pass or fail. The mean difference should be close to zero, and the spread (SD) is the size of the noise.{% if pair.dose_result.points %}<br>Mean difference <b>{{ pair.dose_result.mean_pct|pct:3 }}</b>, SD <b>{{ pair.dose_result.sd_pct|num:3 }} %</b>, largest <b>{{ pair.dose_result.max_signed_pct|pct }}</b>; {{ pair.dose_result.percent_within|apct }} of points within {{ pair.settings_used.dose_tolerance_percent }} % and {{ pair.dose_result.percent_within_2x|apct }} within twice that.{% endif %}</div>{% endif %}
 {% if pair.same_calc_time %}<div class="warn"><b>Warning: the reference and the new plan have the same calculation time ({{ pair.new.calc_time|date:"Y-m-d H:i" }}).</b> The new plan was most likely copied with its dose and not recalculated, so a zero difference here proves nothing.</div>{% endif %}
 {% if pair.error %}<div class="err">{{ pair.error|refword }}</div>{% endif %}
 {% if pair.note %}<p class="muted">Note: {{ pair.note }}</p>{% endif %}
@@ -88,7 +90,9 @@
   in new file only: {{ dr.points_new_only }} (reference below its threshold {{ dr.old_threshold_cgy|acgy }}). Such a point agrees when its dose is no more than the other file's threshold plus the tolerance.
   Differences of 0.01 cGy or less are the rounding of the export and count as agreement.</p>
 
-{% with g=dr.gradient %}{% if g %}
+{% with g=dr.gradient %}{% if g.skipped %}
+<p class="muted small">The high-gradient (penumbra) comparison is not done for electron plans: electron dose falls off with depth everywhere, so most of the field would count as penumbra.</p>
+{% elif g %}
 <h3>High-gradient regions: penumbra, build-up and field edges <span class="muted small">(reference dose changes by at least {{ g.threshold_percent_per_mm }} % of maximum per mm)</span></h3>
 {% if not g.available %}<p class="muted">Not available for this pair{% if g.error %} ({{ g.error }}){% endif %}.</p>
 {% elif not g.points %}<p class="muted">No point of this grid has a gradient that steep.</p>
@@ -148,7 +152,7 @@
     <tr class="{% if r.passes is False %}bad{% elif r.old_mu != r.new_mu %}diff{% endif %}"><td class="l">{{ r.field }}{% if r.old_mu != r.new_mu %}<br><b class="notmet small">MU {{ r.old_mu|num }} → {{ r.new_mu|num }}</b>{% endif %}</td><td class="l">{{ r.energy }}</td>
       <td>{{ r.old_max_cgy|num }}</td><td>{{ r.new_max_cgy|num }}</td><td>{{ r.points|default:"—" }}</td>
       <td>{{ r.max_signed_pct|pct }}</td><td>{{ r.max_signed_diff_cgy|cgy }}</td><td>{{ r.mean_pct|pct:3 }}</td><td>{% if r.points %}{{ r.percent_within|apct }}{% else %}—{% endif %}</td>
-      <td>{{ r.gradient.points|default_if_none:"—" }}</td><td class="nowrap">{% if r.gradient.points %}{{ r.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
+      <td>{% if r.gradient.skipped %}<span class="muted">n/a</span>{% else %}{{ r.gradient.points|default_if_none:"—" }}{% endif %}</td><td class="nowrap">{% if r.gradient.points %}{{ r.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
       <td class="l">{% if r.note %}{{ r.note|refword }}{% elif r.passes %}within tolerance{% elif r.passes is False %}{{ r.points_outside }} outside{% else %}not compared{% endif %}</td></tr>
   {% endfor %}</tbody>
 </table>

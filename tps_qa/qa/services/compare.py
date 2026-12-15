@@ -1,3 +1,4 @@
+import re
 """Comparisons of an old and a new plan export (project brief, "Analysis the app should perform").
 
 Dose grids
@@ -397,13 +398,30 @@ def planes_through(m, point):
     return out
 
 
+ELECTRON_SKIP = {"available": False, "skipped": "electron", "points": None}
+
+
+def is_electron(energy):
+    """True for an electron beam energy as Eclipse writes it ("9E", "12E", "6E-HDTSe"), not for photons ("6X", "10X-FFF")."""
+    return bool(re.match(r"^\s*\d+(\.\d+)?\s*(MeV|E)", str(energy or ""), re.I)) or "electron" in str(energy or "").lower()
+
+
+def has_electrons(export):
+    plan = getattr(export, "plan_export", None) or export
+    fields = (getattr(plan, "common_json", None) or {}).get("fields") or []
+    return any(is_electron(f.get("energy")) for f in fields)
+
+
 def compare_columns(old_df, new_df, old_col, new_col, old_thr, new_thr, old_max, settings, spacing,
-                    detail=True):
+                    detail=True, gradient=True):
     tol = settings["dose_tolerance_percent"]
     m = join_grids(old_df, new_df, old_col, new_col)
     m = point_differences(m, old_thr, new_thr, old_max, tol, settings["difference_mode"])
     result = summarize(m, tol)
-    if len(m):
+    if not gradient:
+        # electron beams: the dose falls off with depth everywhere, so nearly the whole field would count as penumbra
+        result["gradient"] = dict(ELECTRON_SKIP)
+    elif len(m):
         try:
             result["gradient"] = gradient_analysis(m, old_df, old_col, spacing, old_max, settings, detail=detail)
         except Exception as e:  # noqa: BLE001 - the main comparison must not fail because of this extra
@@ -473,7 +491,8 @@ def compare_dose(old_export, new_export, settings, threshold_percent=None):
     old_thr = raise_threshold(old_df, "Dose_cGy", old_export.threshold_cgy, old_export.max_dose_cgy, threshold_percent)
     new_thr = raise_threshold(new_df, "Dose_cGy", new_export.threshold_cgy, new_export.max_dose_cgy, threshold_percent)
     result, m = compare_columns(old_df, new_df, "Dose_cGy", "Dose_cGy", old_thr,
-                                new_thr, old_export.max_dose_cgy, settings, old_export.spacing_mm)
+                                new_thr, old_export.max_dose_cgy, settings, old_export.spacing_mm,
+                                gradient=not (has_electrons(old_export) or has_electrons(new_export)))
     from . import trace as trace_mod
     result["_trace"] = trace_mod.build_trace(old_export, new_export, m, settings)
     result["old_threshold_cgy"] = old_thr
@@ -518,7 +537,8 @@ def compare_fields(old_export, new_export, old_df, new_df, settings, threshold_p
             n_thr = raise_threshold(new_df, nc["column"], nc.get("doseThreshold_cGy"), nc.get("maxPointDose_cGy"), threshold_percent)
             summ, _ = compare_columns(old_df, new_df, oc["column"], nc["column"], o_thr,
                                       n_thr, oc.get("maxPointDose_cGy"), settings,
-                                      old_export.spacing_mm, detail=False)
+                                      old_export.spacing_mm, detail=False,
+                                      gradient=not is_electron(row["energy"]))
             row.update(summ)
             row["passes"] = passes(summ, settings)
         out["rows"].append(row)
@@ -1002,6 +1022,18 @@ def run_pair(pair, settings_obj=None):
     else:
         pair.status = Pair.PASS
         reasons = []
+    if pair.seed_kind == "different_seed" and pair.comparable:
+        # the same plan calculated from another Monte Carlo seed: the differences are statistical noise, not graded
+        note = ["Different Monte Carlo seed: differences are the statistical noise of the calculation. "
+                "Shown for information, not graded as pass or fail."]
+        hard = [r for r in fail if r.startswith(("MU not unchanged", "Control points not unchanged"))]
+        if hard:
+            pair.status = pair.dose_status = Pair.FAIL
+            reasons = hard + note
+        else:
+            pair.status = pair.dose_status = Pair.INFO
+            reasons = note
+        pair.dose_reasons = list(reasons)
     pair.status_reasons = reasons
     pair.compared_at = timezone.now()
     pair.save()

@@ -42,7 +42,7 @@
   <tbody>
   {% for p in g.pairs %}{% with dr=p.dose_result %}
     <tr class="planrow {% if p.dose_status_shown == 'fail' %}bad{% elif p.dose_status_shown != 'pass' %}diff{% endif %}">
-      <td class="l"><a href="{% url 'qa:pair' p.pk %}">{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}</a> <span class="muted small">whole plan</span>{% if p.dose_threshold_percent is not None %} <span class="tag sametime" title="This pair is compared with its own dose threshold.">threshold {{ p.dose_threshold_percent }} %</span>{% endif %}</td>
+      <td class="l"><a href="{% url 'qa:pair' p.pk %}">{{ p.old.plan }}{% if p.old.plan != p.new.plan %} → {{ p.new.plan }}{% endif %}</a> <span class="muted small">whole plan</span>{% if p.seed_kind %} <span class="tag seed" title="{% if p.seed_kind == 'same_seed' %}Two Monte Carlo calculations from the same seed: they should be identical.{% else %}The same plan calculated from another Monte Carlo seed: the differences are statistical noise, shown for information.{% endif %}">{{ p.seed_label }}</span>{% endif %}{% if p.dose_threshold_percent is not None %} <span class="tag sametime" title="This pair is compared with its own dose threshold.">threshold {{ p.dose_threshold_percent }} %</span>{% endif %}</td>
       <td class="l">{{ p.new.energies|join:", "|default:"—" }}</td>
       <td class="l nowrap">{{ p.old.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.old.upgrade_side %} <span class="tag {{ p.old.upgrade_side }}">{{ p.old.upgrade_side }}</span>{% endif %}</td>
       <td class="l nowrap">{{ p.new.calc_time|date:"Y-m-d H:i"|default:"unknown" }}{% if p.new.upgrade_side %} <span class="tag {{ p.new.upgrade_side }}">{{ p.new.upgrade_side }}</span>{% endif %}{% if p.same_calc_time %}<br><span class="tag sametime" title="The new plan has the same calculation time as the reference: probably a copy, not a recalculation.">same time as reference</span>{% endif %}</td>
@@ -50,7 +50,7 @@
       <td class="nowrap">{% if dr.points %}{{ dr.max_signed_pct|pct }} / {{ dr.max_signed_diff_cgy|cgy }}{% if dr|worst_at %}<br><span class="small notmet">at ({{ dr|worst_at }}) mm</span>{% endif %}{% else %}—{% endif %}</td>
       <td class="nowrap">{% if dr.points %}{{ dr.mean_pct|pct:3 }}{% else %}—{% endif %}</td>
       <td>{% if dr.points %}{{ dr.points_outside }}{% else %}—{% endif %}</td>
-      <td>{{ dr.gradient.points|default_if_none:"—" }}</td><td class="nowrap">{% if dr.gradient.points %}{{ dr.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
+      <td>{% if dr.gradient.skipped %}<span class="muted">n/a</span>{% else %}{{ dr.gradient.points|default_if_none:"—" }}{% endif %}</td><td class="nowrap">{% if dr.gradient.points %}{{ dr.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
       <td class="l"><span class="badge {{ p.dose_status_shown }}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</span></td></tr>
     {% if p.dose_reasons_shown %}<tr class="fieldrow"><td class="l" colspan="11"><span class="muted">Why:</span> {% for r in p.dose_reasons_shown %}{{ r|refword }}{% if not forloop.last %} &nbsp;•&nbsp; {% endif %}{% endfor %}</td></tr>{% endif %}
     {% for f in p.field_rows %}
@@ -61,7 +61,7 @@
       <td class="nowrap">{% if f.points %}{{ f.max_signed_pct|pct }} / {{ f.max_signed_diff_cgy|cgy }}{% if f|worst_at %}<br><span class="small notmet">at ({{ f|worst_at }}) mm</span>{% endif %}{% else %}—{% endif %}</td>
       <td class="nowrap">{% if f.points %}{{ f.mean_pct|pct:3 }}{% else %}—{% endif %}</td>
       <td>{% if f.points %}{{ f.points_outside }}{% else %}—{% endif %}</td>
-      <td>{{ f.gradient.points|default_if_none:"—" }}</td><td class="nowrap">{% if f.gradient.points %}{{ f.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
+      <td>{% if f.gradient.skipped %}<span class="muted">n/a</span>{% else %}{{ f.gradient.points|default_if_none:"—" }}{% endif %}</td><td class="nowrap">{% if f.gradient.points %}{{ f.gradient.max_shift_mm|num:3 }} mm{% else %}—{% endif %}</td>
       <td class="l"><span class="badge {{ f.result }}" style="min-width:70px">{{ f.label|refword }}</span></td></tr>
     {% empty %}
     <tr class="fieldrow"><td class="l muted" colspan="11">{% if dr.points %}The export has no per-field dose columns for this plan, so only the whole plan was compared.{% else %}No field comparison.{% endif %}</td></tr>

@@ -793,3 +793,92 @@ class ControlPointTest(TestCase):
             del j["controlPoints"]
             json.dump(j, open(path, "w", encoding="utf-8"))
             self.assertFalse(compare.compare_control_points(p.old.dose_export, p.new.dose_export)["available"])
+
+
+class ElectronNoPenumbraTest(TestCase):
+    def test_electron_energy_recognised(self):
+        from .services import compare
+        for e in ("9E", "6E", "12E", "20e", "6E-HDTSe", "9 MeV"):
+            self.assertTrue(compare.is_electron(e), e)
+        for e in ("6X", "10X-FFF", "15X", "6X-SRS", "", None):
+            self.assertFalse(compare.is_electron(e), e)
+
+    def test_electron_plan_and_fields_get_no_penumbra_analysis(self):
+        import tempfile
+        from .services import compare, importer, pairing, synthetic
+        folder = tempfile.mkdtemp()
+        synthetic.generate(folder)
+        importer.import_folder(folder)
+        pairing.create_automatic_pairs()
+        pair = Pair.objects.first()
+        for pe in (pair.old, pair.new):
+            for f in pe.common_json["fields"]:
+                f["energy"] = "9E"
+            pe.save()
+            de = pe.dose_export
+            for c in de.specific_json["grid"].get("fieldColumns") or []:
+                c["energy"] = "9E"
+            de.save()
+        compare.run_pair(pair)
+        pair.refresh_from_db()
+        self.assertEqual(pair.dose_result["gradient"].get("skipped"), "electron")
+        for r in pair.dose_result["fields"]["rows"]:
+            self.assertEqual(r["gradient"].get("skipped"), "electron")
+        html = self.client.get(f"/pair/{pair.pk}/").content.decode()
+        self.assertIn("not done for electron plans", html)
+
+
+class SeedComparisonTest(TestCase):
+    def test_seed_role_from_plan_name(self):
+        from .models import seed_role
+        self.assertEqual(seed_role("E9_18s1"), "s1")
+        self.assertEqual(seed_role("eMC 18S2 "), "s2")
+        for name in ("E9_v18", "Boost1", "PROS_s1x", "Pelvis1", "abs1"):
+            self.assertEqual(seed_role(name), "", name)
+
+    def test_same_seed_and_different_seed_pairs(self):
+        import tempfile
+        import numpy as np
+        from .services import compare, importer, pairing, synthetic
+        folder = tempfile.mkdtemp()
+        fields = [("E1", "9E", "y+", 100.0)]
+        site = "Other (not prostate / head & neck)"
+        kw = dict(log_time="2026-03-02T11:00:00", saved="2026-03-02T11:00:05")
+        rng = np.random.default_rng(1)
+
+        def noise(x, y, z, d):
+            return d * (1 + rng.normal(0, 0.02, size=np.shape(d)))
+
+        def seeded(x, y, z, d):
+            return d * 1.01
+        Plan = synthetic.Plan
+        plans = [Plan("TPS_Seed", "E9_pre", "1.2.999.70.1", site, fields),
+                 Plan("TPS_Seed", "E9_post", "1.2.999.70.2", site, fields, perturb=noise, **kw),
+                 Plan("TPS_Seed", "E9_18s1", "1.2.999.70.3", site, fields, perturb=seeded, **kw),
+                 Plan("TPS_Seed", "E9_18s2", "1.2.999.70.4", site, fields, perturb=seeded, **kw)]
+        for p in plans:
+            synthetic.export_plan(folder, p, "2026-03-02T14:30:00", "18.0 (SYNTHETIC)", spacing=10.0)
+        importer.import_folder(folder)
+        pairs = pairing.create_automatic_pairs()
+        compare.run_pairs(pairs)
+        got = {(p.old.plan, p.new.plan): Pair.objects.get(pk=p.pk) for p in pairs}
+        self.assertEqual(set(got), {("E9_pre", "E9_post"), ("E9_18s1", "E9_18s2"), ("E9_post", "E9_18s1")})
+        same = got[("E9_18s1", "E9_18s2")]
+        self.assertEqual(same.seed_kind, "same_seed")
+        self.assertEqual(same.dose_status, Pair.PASS)
+        self.assertEqual(same.dose_result["points_outside"], 0)
+        other = got[("E9_post", "E9_18s1")]
+        self.assertEqual(other.seed_kind, "different_seed")
+        self.assertGreater(other.dose_result["points_outside"], 0)
+        self.assertEqual(other.dose_status, Pair.INFO)          # noise is shown, not failed
+        self.assertEqual(got[("E9_pre", "E9_post")].seed_kind, "")
+        self.assertEqual(pairing.create_automatic_pairs(), [])   # nothing new, nothing lost the second time
+        self.assertEqual(Pair.objects.count(), 3)
+        for url in ("/", "/groups/", "/groups/reports/", "/mppg/", "/report/", f"/pair/{same.pk}/", f"/pair/{other.pk}/"):
+            r = self.client.get(url)
+            self.assertEqual(r.status_code, 200, url)
+        html = self.client.get(f"/pair/{other.pk}/").content.decode()
+        self.assertIn("different-seed comparison", html)
+        sheets = self.client.get("/groups/reports/").content.decode()
+        self.assertIn("same seed gives the same dose", sheets)
+        self.assertNotIn("E9_post → E9_18s1", sheets)
