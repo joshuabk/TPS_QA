@@ -26,6 +26,8 @@
   {% if pair.comparable %}<a class="btn light" href="{% url 'qa:pair_points_csv' pair.pk %}">Download every point (CSV)</a>{% endif %}
   <form class="inline" method="post" action="{% url 'qa:pair_recompare' pair.pk %}" data-busy="Comparing this pair again…">{% csrf_token %}<button class="light">Compare again with current settings</button></form>
   <form class="inline" method="post" action="{% url 'qa:pair_hide' pair.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'qa:pair' pair.pk %}"><button class="light">{% if pair.hidden %}Show in overview and report{% else %}Hide from overview and report{% endif %}</button></form>
+  <details class="noprint" style="display:inline-block;vertical-align:top"><summary class="small" style="cursor:pointer;color:#b4232c">Delete this pair…</summary>
+    <form method="post" action="{% url 'qa:pair_delete' pair.pk %}" style="margin-top:4px">{% csrf_token %}<input type="hidden" name="next" value="{% url 'qa:overview' %}"><span class="small">This removes the pair and its results. The two plans and their files stay.</span> <button type="submit" style="background:#b4232c;border-color:#b4232c;color:#fff">Yes, delete the pair</button></form></details>
 </p>
 
 {# ------------------------------------------------------------------ #}

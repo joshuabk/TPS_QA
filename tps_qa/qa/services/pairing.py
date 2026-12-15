@@ -17,7 +17,7 @@ recalculated copy has a new name and UID.
 """
 from datetime import timedelta
 
-from ..models import Pair, PlanExport
+from ..models import Pair, PlanExport, RemovedPair
 
 SAME_RUN_WINDOW = timedelta(minutes=30)   # exports of one script run lie within this time of each other
 
@@ -155,10 +155,13 @@ def create_automatic_pairs():
     """Create the automatic pairs that do not exist yet. Returns the new Pair objects."""
     prune_mismatched_script_pairs()
     created = []
+    removed = set(RemovedPair.objects.values_list("old_id", "new_id"))
     for how, pairs in ((Pair.HOW_SAME_TEST, same_test_pairs()), (Pair.HOW_SEED, seed_pairs()),
                        (Pair.HOW_ACROSS, across_run_pairs())):
         for old, new in pairs:
             if old.pk == new.pk:
+                continue
+            if (old.pk, new.pk) in removed or (new.pk, old.pk) in removed:     # deleted by the physicist
                 continue
             if Pair.objects.filter(old=new, new=old).exists():     # already paired the other way round
                 continue
@@ -170,7 +173,16 @@ def create_automatic_pairs():
     return [p for p in created if p.pk in alive]
 
 
+def delete_pair(pair):
+    """Delete a pair and its results. The two plans and their export files stay. The pair is remembered
+    as removed so that 'Compare all again' or a new import does not bring it back."""
+    RemovedPair.objects.get_or_create(old=pair.old, new=pair.new)
+    pair.delete()
+
+
 def create_manual_pair(old, new, note=""):
+    RemovedPair.objects.filter(old=old, new=new).delete()
+    RemovedPair.objects.filter(old=new, new=old).delete()
     pair, made = Pair.objects.get_or_create(old=old, new=new, defaults={"how_paired": Pair.HOW_MANUAL, "note": note})
     if not made and pair.hidden:
         pair.hidden = False

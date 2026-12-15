@@ -820,6 +820,19 @@ def pair_toggle_hidden(request, pk):
 
 
 @require_POST
+def pair_delete(request, pk):
+    pair = get_object_or_404(Pair.objects.select_related("old", "new"), pk=pk)
+    text, how = str(pair), pair.get_how_paired_display()
+    details = {"reference": pair.old.plan, "new": pair.new.plan, "group": pair.new.group, "how_paired": how,
+               "status": pair.dose_status or pair.status, "note": pair.note}
+    pairing.delete_pair(pair)
+    audit.log("delete_pair", f"Pair deleted: {text} ({how})", details)
+    messages.info(request, f"Pair deleted: {details['reference']} and {details['new']}. The two plans and their files were not touched.")
+    nxt = request.POST.get("next") or ""
+    return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "qa:overview")
+
+
+@require_POST
 def pair_review(request, pk):
     """Record that a physicist looked at the 'Review' items of a pair and accepts them (or take that back)."""
     pair = get_object_or_404(Pair, pk=pk)
@@ -916,7 +929,9 @@ def manual_pair(request):
     else:
         form = ManualPairForm(initial={"old": request.GET.get("old"), "new": request.GET.get("new")},
                               folder=current_folder())
-    return render(request, "qa/manual_pair.html", {"form": form})
+    manual = (Pair.objects.filter(how_paired=Pair.HOW_MANUAL, new__folder=current_folder())
+              .select_related("old", "new").order_by("new__group", "new__plan"))
+    return render(request, "qa/manual_pair.html", {"form": form, "manual_pairs": manual})
 
 
 def settings_view(request):

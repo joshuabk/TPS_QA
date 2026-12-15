@@ -882,3 +882,29 @@ class SeedComparisonTest(TestCase):
         sheets = self.client.get("/groups/reports/").content.decode()
         self.assertIn("same seed gives the same dose", sheets)
         self.assertNotIn("E9_post → E9_18s1", sheets)
+
+
+class DeletePairTest(TestCase):
+    def test_delete_automatic_and_manual_pairs(self):
+        from .models import RemovedPair
+        folder = tempfile.mkdtemp()
+        generate(folder)
+        import_folder(folder)
+        compare.run_pairs(pairing.create_automatic_pairs())
+        n = Pair.objects.count()
+        pair = Pair.objects.exclude(how_paired=Pair.HOW_MANUAL).first()
+        old, new, plans = pair.old, pair.new, PlanExport.objects.count()
+        self.assertEqual(self.client.get(f"/pair/{pair.pk}/delete/").status_code, 405)      # never by a plain link
+        self.assertEqual(self.client.post(f"/pair/{pair.pk}/delete/").status_code, 302)
+        self.assertEqual(Pair.objects.count(), n - 1)
+        self.assertEqual(PlanExport.objects.count(), plans)                                  # plans stay
+        self.assertTrue(AuditEntry.objects.filter(action="delete_pair").exists())
+        self.assertEqual(pairing.create_automatic_pairs(), [])                               # it does not come back
+        self.assertEqual(Pair.objects.count(), n - 1)
+        manual, made = pairing.create_manual_pair(old, new)                                  # by hand brings it back
+        self.assertTrue(made)
+        self.assertFalse(RemovedPair.objects.exists())
+        self.assertIn("Delete", self.client.get("/pair/new/").content.decode())
+        self.client.post(f"/pair/{manual.pk}/delete/", {"next": "/pair/new/"})
+        self.assertFalse(Pair.objects.filter(pk=manual.pk).exists())
+        self.assertEqual(pairing.create_automatic_pairs(), [])                               # and it stays away

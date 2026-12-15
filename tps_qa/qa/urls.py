@@ -25,6 +25,7 @@ urlpatterns = [
     path("ct/pair/<int:pk>/", views.ct_pair, name="ct_pair"),
     path("ct/plan/<int:pk>/", views.ct_plan, name="ct_plan"),
     path("audit/", views.audit_view, name="audit"),
+    path("pair/<int:pk>/delete/", views.pair_delete, name="pair_delete"),
     path("pair/<int:pk>/hide/", views.pair_toggle_hidden, name="pair_hide"),
     path("pair/<int:pk>/threshold/", views.pair_threshold, name="pair_threshold"),
     path("pair/<int:pk>/review/", views.pair_review, name="pair_review"),

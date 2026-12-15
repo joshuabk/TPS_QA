@@ -704,6 +704,16 @@ class SignOff(models.Model):
         return f"{self.physicist}, {self.signed_on}"
 
 
+class RemovedPair(models.Model):
+    """A pair the physicist deleted. Automatic pairing does not make it again; pairing the two plans by hand does."""
+    old = models.ForeignKey(PlanExport, on_delete=models.CASCADE, related_name="+")
+    new = models.ForeignKey(PlanExport, on_delete=models.CASCADE, related_name="+")
+    removed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["old", "new"], name="unique_removed_pair")]
+
+
 class PairReview(models.Model):
     """A physicist's record that the 'Review' items of a pair were looked at and accepted, with the reason."""
 

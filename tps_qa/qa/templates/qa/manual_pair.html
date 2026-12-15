@@ -1,7 +1,16 @@
 {% extends "qa/base.html" %}
+{% load qa_extras %}
 {% block title %}Pair by hand — TPS QA{% endblock %}
 {% block content %}
 <h1>Pair by hand</h1>
 <p>Choose the reference (reference) calculation and the one to check against it. Use this when the automatic pairing did not match a recalculated copy, for example because it was renamed. Dose grids are compared only if both are on the same image, structure set, spacing and body structure.</p>
 <form method="post" class="form">{% csrf_token %}{{ form.as_p }}<button type="submit">Create pair and compare</button></form>
+<h2>Pairs made by hand in this analysis</h2>
+{% if manual_pairs %}<table><thead><tr><th class="l">Group</th><th class="l">Reference</th><th class="l">New</th><th class="l">Status</th><th class="l"></th></tr></thead>
+<tbody>{% for p in manual_pairs %}<tr><td class="l">{{ p.new.group }}</td><td class="l"><a href="{% url 'qa:pair' p.pk %}">{{ p.old.plan }}</a></td><td class="l">{{ p.new.plan }}</td>
+  <td class="l"><span class="badge {{ p.dose_status_shown }}">{{ p.STATUS_LABELS|get:p.dose_status_shown }}</span></td>
+  <td class="l"><details class="noprint" style="display:inline-block;vertical-align:top"><summary class="small" style="cursor:pointer;color:#b4232c">Delete…</summary>
+    <form method="post" action="{% url 'qa:pair_delete' p.pk %}" style="margin-top:4px">{% csrf_token %}<input type="hidden" name="next" value="{% url 'qa:manual_pair' %}"><span class="small">This removes the pair and its results. The two plans and their files stay.</span> <button type="submit" style="background:#b4232c;border-color:#b4232c;color:#fff">Yes, delete the pair</button></form></details></td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted">None yet.</p>{% endif %}
+<p class="muted small">Any pair, automatic or by hand, can also be deleted from its details page. A deleted automatic pair does not come back when you compare again; pairing the same two plans by hand here brings it back.</p>
 {% endblock %}
