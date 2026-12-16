@@ -104,8 +104,16 @@ def plane_map(plane, tol, marker=None, key="pct", unit="%"):
         return "<p class='muted'>No points in this plane.</p>"
     cell = max(3, min(14, int(300 / max(len(us), len(vs)))))
     ml, mt, mb = 40, 8, 34
-    w = ml + cell * len(us) + 10
+    w = ml + cell * len(us) + 18
     h = mt + cell * len(vs) + mb
+    # Drawn the way a treatment planning system shows a head-first supine patient (DICOM patient coordinates:
+    # +x = patient left, +y = posterior, +z = superior): axial with anterior at the top, so y grows DOWNWARD;
+    # coronal and sagittal with superior at the top, so z grows upward.
+    v_down = plane["v_axis"] == "y"
+    ends = {"x": ("R", "L"), "y": ("A", "P"), "z": ("I", "S")}       # (low end, high end) of each axis
+
+    def row_of(j):
+        return j if v_down else nv - 1 - j
     finite = [abs(v) for row in vals for v in row if v is not None and abs(v) < 1e8]
     lim = max(finite + [tol * 2 if unit == "%" else 0.02])
     out = [f'<rect x="{ml}" y="{mt}" width="{cell * len(us)}" height="{cell * len(vs)}" fill="#f4f5f7"/>']
@@ -114,7 +122,7 @@ def plane_map(plane, tol, marker=None, key="pct", unit="%"):
     for j, row in enumerate(vals):
         for i, v in enumerate(row):
             x = ml + i * cell
-            y = mt + (nv - 1 - j) * cell          # larger v at the top
+            y = mt + row_of(j) * cell
             stroke = ' stroke="#000" stroke-width="0.6"' if (v is not None and unit == "%" and abs(v) > tol) else ""
             if v is None and not tips:
                 continue
@@ -126,10 +134,18 @@ def plane_map(plane, tol, marker=None, key="pct", unit="%"):
         mu, mv = marker
         if mu in us and mv in vs:
             x = ml + us.index(mu) * cell + cell / 2
-            y = mt + (nv - 1 - vs.index(mv)) * cell + cell / 2
+            y = mt + row_of(vs.index(mv)) * cell + cell / 2
             out.append(f'<circle cx="{x}" cy="{y}" r="{cell * 0.9:.1f}" fill="none" stroke="{INK}" stroke-width="1.5"/>')
     out.append(f'<text x="{ml}" y="{h - 18}" fill="{MUTED}">{plane["u_axis"]}: {us[0]:g} to {us[-1]:g} mm</text>')
-    out.append(f'<text x="{ml}" y="{h - 5}" fill="{MUTED}">{plane["v_axis"]}: {vs[0]:g} to {vs[-1]:g} mm (up); '
+    u_lo, u_hi = ends.get(plane["u_axis"], ("", ""))
+    v_lo, v_hi = ends.get(plane["v_axis"], ("", ""))
+    top, bottom = (v_lo, v_hi) if v_down else (v_hi, v_lo)
+    mid_y = mt + cell * nv / 2 + 4
+    out.append(f'<text x="{ml - 6}" y="{mt + 10}" text-anchor="end" font-weight="700" fill="{INK}">{top}</text>')
+    out.append(f'<text x="{ml - 6}" y="{mt + cell * nv - 2}" text-anchor="end" font-weight="700" fill="{INK}">{bottom}</text>')
+    out.append(f'<text x="{ml - 18}" y="{mid_y}" text-anchor="end" font-weight="700" fill="{INK}">{u_lo}</text>')
+    out.append(f'<text x="{ml + cell * len(us) + 4}" y="{mid_y}" font-weight="700" fill="{INK}">{u_hi}</text>')
+    out.append(f'<text x="{ml}" y="{h - 5}" fill="{MUTED}">{plane["v_axis"]}: {vs[0]:g} to {vs[-1]:g} mm ({"down" if v_down else "up"}); '
                f'colour ±{_nice(lim)} {unit}</text>')
     return _frame(w, h, "".join(out), f"Difference map, {plane['fixed_axis']} = {plane['fixed_mm']:g} mm")
 

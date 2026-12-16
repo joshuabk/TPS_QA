@@ -908,3 +908,45 @@ class DeletePairTest(TestCase):
         self.client.post(f"/pair/{manual.pk}/delete/", {"next": "/pair/new/"})
         self.assertFalse(Pair.objects.filter(pk=manual.pk).exists())
         self.assertEqual(pairing.create_automatic_pairs(), [])                               # and it stays away
+
+
+class PlaneOrientationTest(TestCase):
+    def test_axial_has_anterior_at_top_and_others_superior_at_top(self):
+        import re
+        from .services import svg
+        def first_cell_y(v_axis):
+            plane = {"u_axis": "x", "v_axis": v_axis, "fixed_axis": "z", "fixed_mm": 0, "u_mm": [0.0], "v_mm": [-10.0, 10.0],
+                     "pct": [[0.5], [None]], "cgy": [[1.0], [None]]}
+            html = svg.plane_map(plane, 1.0)
+            cells = re.findall(r'<rect x="\d+" y="(\d+)"[^>]*><title>[^<]*=(-?\d+) mm', html)
+            return {int(v): int(y) for y, v in cells}
+        y = first_cell_y("y")                       # axial: y = -10 (anterior) is drawn above y = +10 (posterior)
+        self.assertLess(y[-10], y[10])
+        z = first_cell_y("z")                       # coronal / sagittal: z = +10 (superior) is drawn above z = -10
+        self.assertLess(z[10], z[-10])
+
+
+class SharedPointsOnlyTest(TestCase):
+    def test_points_in_one_file_only_are_counted_but_not_compared(self):
+        xs = np.arange(-20, 22, 2.0)
+        pts = [(x, y, 0.0) for x in xs for y in (-4.0, -2.0, 0.0)]
+
+        def frame(rows):
+            df = pd.DataFrame(rows, columns=["x_mm", "y_mm", "z_mm"])
+            df["Dose_cGy"] = 600.0
+            for c, k in (("x_mm", "kx"), ("y_mm", "ky"), ("z_mm", "kz")):
+                df[k] = np.round(df[c] * 100).astype(np.int64)
+            return df
+        old = frame(pts)
+        new = frame([p for p in pts if p[1] != -4.0])          # the new grid lacks the edge plane y = -4
+        s = QASettings.get().as_dict()
+        self.assertTrue(s["shared_points_only"])
+        res, m = compare.compare_columns(old, new, "Dose_cGy", "Dose_cGy", 6.0, 6.0, 600.0, s, 2.0)
+        self.assertEqual(res["points"], 2 * len(xs))
+        self.assertEqual(res["points_outside"], 0)
+        self.assertEqual((res["points_old_only"], res["points_new_only"]), (len(xs), 0))
+        self.assertEqual(res["max_old_only_cgy"], 600.0)
+        self.assertTrue(compare.passes(res, s))
+        s["shared_points_only"] = False                          # the earlier, stricter rule
+        res, _ = compare.compare_columns(old, new, "Dose_cGy", "Dose_cGy", 6.0, 6.0, 600.0, s, 2.0)
+        self.assertEqual(res["points_outside"], len(xs))

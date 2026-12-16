@@ -88,8 +88,12 @@
   <div class="card"><div class="k">Within {{ s.dose_tolerance_percent }} %</div><div class="v">{{ dr.percent_within|apct }}</div><div class="s">{{ dr.points_outside }} of {{ dr.points }} points outside</div></div>
   <div class="card"><div class="k">Maximum dose</div><div class="v">{{ dr.max_dose_change_pct|pct:3 }}</div><div class="s">{{ dr.old_max_cgy|acgy }} → {{ dr.new_max_cgy|acgy }}</div></div>
 </div>
-<p class="muted small">Points in reference file only: {{ dr.points_old_only }} (new below its threshold {{ dr.new_threshold_cgy|acgy }});
-  in new file only: {{ dr.points_new_only }} (reference below its threshold {{ dr.old_threshold_cgy|acgy }}). Such a point agrees when its dose is no more than the other file's threshold plus the tolerance.
+{% if dr.shared_points_only %}<p class="muted small">Only the points that both files contain are compared.
+  Left out, not compared: <b>{{ dr.points_old_only }}</b> point(s) in the reference file only{% if dr.points_old_only %} (highest dose there {{ dr.max_old_only_cgy|acgy }}){% endif %}
+  and <b>{{ dr.points_new_only }}</b> in the new file only{% if dr.points_new_only %} (highest dose there {{ dr.max_new_only_cgy|acgy }}){% endif %}.
+  A point is missing from a file when its dose is below that file's threshold ({{ dr.old_threshold_cgy|acgy }} reference, {{ dr.new_threshold_cgy|acgy }} new) or when it lies outside that plan's dose grid.
+{% else %}<p class="muted small">Points in reference file only: {{ dr.points_old_only }} (new below its threshold {{ dr.new_threshold_cgy|acgy }});
+  in new file only: {{ dr.points_new_only }} (reference below its threshold {{ dr.old_threshold_cgy|acgy }}). Such a point agrees when its dose is no more than the other file's threshold plus the tolerance.{% endif %}
   Differences of 0.01 cGy or less are the rounding of the export and count as agreement.</p>
 
 {% with g=dr.gradient %}{% if g.skipped %}
@@ -138,6 +142,7 @@
 
 <h3>Difference maps through the worst point ({{ dr.planes_through.x }}, {{ dr.planes_through.y }}, {{ dr.planes_through.z }} mm)</h3>
 <p class="muted small">Red: new higher; blue: new lower; grey: below threshold in both. Outlined cells are outside tolerance; the circle marks the worst point. Hover a cell for its value.</p>
+<p class="muted small">Drawn as in the planning system for a head-first supine patient: axial with anterior (A) at the top and the patient's left (L) on the right of the picture; coronal and sagittal with superior (S) at the top. For another patient position the letters do not apply.</p>
 <div class="grid3">{% for name, pl, marker in planes %}<div><b>{{ name|capfirst }}</b> <span class="muted">({{ pl.fixed_axis }} = {{ pl.fixed_mm }} mm), %</span><br>{% svg_plane pl s.dose_tolerance_percent marker "pct" "%" %}</div>{% endfor %}</div>
 <div class="grid3">{% for name, pl, marker in planes %}<div><b>{{ name|capfirst }}</b> <span class="muted">cGy</span><br>{% svg_plane pl s.dose_tolerance_percent marker "cgy" "cGy" %}</div>{% endfor %}</div>
 

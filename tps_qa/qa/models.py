@@ -41,6 +41,10 @@ class QASettings(models.Model):
         default=2.0, verbose_name="High-gradient limit (% of maximum per mm)",
         help_text="Points where the reference dose changes by at least this much per mm count as high-gradient "
                   "(penumbra, build-up, field edges) and are reported separately.")
+    shared_points_only = models.BooleanField(
+        default=True, verbose_name="Compare only the points both files share",
+        help_text="On: a point that is in only one of the two files is counted and shown, but not compared. "
+                  "Off: such a point is compared as if the missing dose were at the export threshold.")
     flag_not_recalculated = models.BooleanField(
         default=False, verbose_name="Mark pairs for review when the new plan does not look recalculated",
         help_text="When ticked, a pair gets 'Review' if Eclipse's calculation logs show the same algorithm version "
@@ -101,6 +105,7 @@ class QASettings(models.Model):
             "field_sum_limit_percent": self.field_sum_limit_percent,
             "high_gradient_percent_per_mm": self.high_gradient_percent_per_mm,
             "flag_not_recalculated": self.flag_not_recalculated,
+            "shared_points_only": self.shared_points_only,
             "worst_points_shown": self.worst_points_shown,
             "hand_check_points": self.hand_check_points,
         }

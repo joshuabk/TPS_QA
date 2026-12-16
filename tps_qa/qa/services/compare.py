@@ -417,7 +417,19 @@ def compare_columns(old_df, new_df, old_col, new_col, old_thr, new_thr, old_max,
     tol = settings["dose_tolerance_percent"]
     m = join_grids(old_df, new_df, old_col, new_col)
     m = point_differences(m, old_thr, new_thr, old_max, tol, settings["difference_mode"])
+    left_out = None
+    if settings.get("shared_points_only", True):
+        # only the points both files have are compared; the others are counted and reported, not graded
+        one = m[m["side"] != "both"]
+        left_out = {"old_only": int((one["side"] == "old only").sum()), "new_only": int((one["side"] == "new only").sum()),
+                    "max_old_only_cgy": _f(one["old"].max(), 2) if one["old"].notna().any() else None,
+                    "max_new_only_cgy": _f(one["new"].max(), 2) if one["new"].notna().any() else None}
+        m = m[m["side"] == "both"].reset_index(drop=True)
     result = summarize(m, tol)
+    if left_out is not None:
+        result["shared_points_only"] = True
+        result["points_old_only"], result["points_new_only"] = left_out["old_only"], left_out["new_only"]
+        result["max_old_only_cgy"], result["max_new_only_cgy"] = left_out["max_old_only_cgy"], left_out["max_new_only_cgy"]
     if not gradient:
         # electron beams: the dose falls off with depth everywhere, so nearly the whole field would count as penumbra
         result["gradient"] = dict(ELECTRON_SKIP)
